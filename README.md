@@ -44,6 +44,11 @@ flowchart LR
 | **registry** | Which strategies work for which ISP; every hint is re-checked locally before it is used | `GET /v1/strategies` |
 | **map** | The public site: shares of blocked probes by region, ISP and day, plus other open sources | [the map](https://detour-map-collector.detour-map-collector.workers.dev) |
 
+**Compare a region with the whole country.** Pick a region on the map, in the selector or in the table.
+The comparison uses the same period and connection type for both shares. The service list, ISPs and
+30-day history follow the region, which stays in the URL even when data is sparse. A dash means there
+are too few measurements to publish. OONI and VPN protocol results are countrywide.
+
 ## Quick start
 
 **Download** [detour-probe](https://github.com/ParmesanY/Detour-Map/releases/latest) for Windows or Linux: no install, no .NET
@@ -113,7 +118,7 @@ would, so reports made with one are refused.
 - **No IP addresses are stored.** The collector uses the address only to learn the ISP (ASN) and region from
   Cloudflare, and to make a pseudonym for the day: an HMAC with a random salt that is deleted when the day ends.
   Pseudonyms are cleared after two days, raw reports after 30.
-- **Nothing is shown alone.** A region, an ISP or a strategy appears only after at least 3 different people reported it.
+- **Daily threshold.** Only daily groups with at least three distinct IP pseudonyms contribute to published results. The site counts measurements. The API field `reporters` sums daily counts and cannot identify unique people across days.
 - **No site names you didn't choose to share.** Tune results carry a site only if it is in the public
   [target list](spec/targets.json).
 - **The site loads nothing from third parties**: no analytics, fonts, map tiles or CDNs, with a strict CSP.
@@ -139,7 +144,7 @@ Everything is open and CORS-enabled.
 | Endpoint | |
 |---|---|
 | `GET /v1/targets` | What is measured |
-| `GET /v1/summary?days=1\|7\|30&net=home\|mobile` | Every target, whole country |
+| `GET /v1/summary?days=1\|7\|30&net=home\|mobile[&region=MOW]` | Every target, nationwide or in the selected region |
 | `GET /v1/map?target=youtube` | One target by region |
 | `GET /v1/isps?target=youtube&region=MOW` | One target by ISP |
 | `GET /v1/history?target=youtube&asn=12389` | One target by day |

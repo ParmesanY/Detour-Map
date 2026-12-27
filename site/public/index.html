@@ -19,12 +19,18 @@
       <span>Detour Map</span>
     </a>
     <span class="tag">карта блокировок · beta</span>
-    <a class="cta" href="https://github.com/ParmesanY/Detour" rel="noopener" title="Открытый клиент для Windows: zapret для блоков по DNS и SNI, ваш VPN — по правилам для остального">Detour: zapret и ваш VPN в одном клиенте →</a>
+    <a class="cta" href="https://github.com/ParmesanY/Detour" rel="noopener" title="Открытый клиент для Windows: zapret для блоков по DNS и SNI, ваш VPN — по правилам для остального">Detour для Windows →</a>
   </header>
 
-  <main class="layout">
+  <main class="layout" aria-busy="true">
     <aside class="side">
       <section class="panel controls" aria-label="Фильтры">
+        <div class="field">
+          <label class="label" for="region">Регион</label>
+          <select id="region">
+            <option value="">Вся страна</option>
+          </select>
+        </div>
         <div class="field">
           <span class="label">Период</span>
           <div class="seg" role="radiogroup" aria-label="Период" data-name="days">
@@ -43,13 +49,15 @@
         </div>
       </section>
 
-      <section class="panel targets" aria-labelledby="targets-title">
-        <h2 id="targets-title" class="panel-title">Сервисы <span class="hint">доля замеров с блокировкой; ≈ и оранжевый — аномалии OONI, где наших данных мало</span></h2>
+      <details class="panel targets" id="targets" open>
+        <summary class="panel-title">Сервисы <span id="current-target"></span></summary>
+        <p class="hint" id="targets-hint"></p>
         <ul id="target-list" class="target-list" role="listbox" aria-label="Сервис"></ul>
-      </section>
+      </details>
     </aside>
 
     <section class="content">
+      <p class="map-note" id="load-error" role="alert" hidden>Не удалось обновить карту. <button class="link" id="retry">Повторить</button></p>
       <section class="panel map-panel" aria-labelledby="map-title">
         <div class="panel-head">
           <h1 id="map-title" class="panel-title"><span id="target-name">…</span> <span class="hint" id="map-sub"></span></h1>
@@ -61,22 +69,22 @@
             <div class="legend" id="legend" aria-label="Шкала"></div>
           </div>
         </div>
+        <div class="region-bar" id="region-bar" role="status" hidden>
+          <div class="region-head">
+            <b id="region-name"></b>
+            <button id="region-clear" class="link">Вся страна ×</button>
+          </div>
+          <div id="region-stats" class="region-stats"></div>
+        </div>
         <p id="map-note" class="map-note" hidden></p>
         <div class="map-wrap">
           <svg id="map" role="img" aria-labelledby="map-title"></svg>
-          <div id="map-empty" class="map-empty" hidden>
-            Пока данных мало. Регион появляется на карте, когда его подтвердили минимум три разных человека — так
-            один замер не выдаёт ни отравленные данные, ни самого участника.
-          </div>
-        </div>
-        <div id="region-bar" class="region-bar" hidden>
-          <span>Регион: <b id="region-name"></b></span>
-          <button id="region-clear" class="link">вся страна ×</button>
+          <span id="region-marker" aria-hidden="true" hidden></span>
         </div>
         <details class="table-view">
           <summary>Таблица по регионам</summary>
           <table class="data">
-            <thead id="region-head"><tr><th>Регион</th><th class="num">Участники</th><th class="num">Блокировка</th><th>Основной способ</th></tr></thead>
+            <thead id="region-head"><tr><th>Регион</th><th class="num">Замеры</th><th class="num">Блокировка</th><th>Основной способ</th></tr></thead>
             <tbody id="region-rows"></tbody>
           </table>
         </details>
@@ -86,7 +94,7 @@
         <section class="panel" aria-labelledby="isps-title">
           <h2 id="isps-title" class="panel-title">Провайдеры <span class="hint" id="isps-sub"></span></h2>
           <table class="data">
-            <thead><tr><th>Провайдер</th><th class="num">Участники</th><th>Блокировка</th><th>Способ</th></tr></thead>
+            <thead><tr><th>Провайдер</th><th class="num">Замеры</th><th>Блокировка</th><th>Способ</th></tr></thead>
             <tbody id="isp-rows"></tbody>
           </table>
         </section>
@@ -99,15 +107,15 @@
       </div>
 
       <section class="panel" aria-labelledby="vpn-title">
-        <h2 id="vpn-title" class="panel-title">Протоколы VPN по провайдерам <span class="hint" id="vpn-sub">доля проверок, где VPN работал; заморозка — данные встали после нескольких КБ</span></h2>
+        <h2 id="vpn-title" class="panel-title">Протоколы VPN по провайдерам <span class="hint" id="vpn-sub">По всей стране. Заморозка означает, что передача остановилась после нескольких КБ.</span></h2>
         <table class="data">
-          <thead><tr><th>Провайдер</th><th>Протокол</th><th class="num">Участники</th><th>Работает</th><th>Заморозка</th></tr></thead>
+          <thead><tr><th>Провайдер</th><th>Протокол</th><th class="num">Замеры</th><th>Работает</th><th>Заморозка</th></tr></thead>
           <tbody id="vpn-rows"></tbody>
         </table>
       </section>
 
       <section class="panel" aria-labelledby="ext-title">
-        <h2 id="ext-title" class="panel-title">Другие источники <span class="hint">отдельно от наших замеров, у каждого своя методика</span></h2>
+        <h2 id="ext-title" class="panel-title">Другие источники <span class="hint">По всей стране. У каждого источника своя методика.</span></h2>
         <div id="ext" class="ext"><p class="muted">Загрузка…</p></div>
       </section>
 

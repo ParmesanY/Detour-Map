@@ -1,5 +1,5 @@
-// Read API for the map site. Everything comes from agg_daily; a group is shown only when it has at least
-// MIN_REPORTERS reporters, so a single probe (or a single person in a small town) never shows up alone.
+// Filter daily cells before combining days, networks, regions or ISPs.
+// Keep reporters for existing clients. Pseudonyms are only unique within one UTC day.
 import { addDays, utcDay } from "./privacy";
 import { TARGETS, TARGET_BY_ID, TARGETS_VERSION, WHITELIST_TARGET } from "./targets";
 import { strategiesApi } from "./strategies";
@@ -8,10 +8,12 @@ import { transportIspsApi, transportsApi } from "./transports";
 export class QueryError extends Error {}
 
 const METHODS = ["dns", "ip", "sni", "freeze", "stall", "throttle"] as const;
+const REGION_CODE = /^[A-Z0-9]{1,3}$/;
 type Method = (typeof METHODS)[number];
 
 interface Sums {
   reporters: number;
+  sample_days: number;
   probes: number;
   blocked: number;
   ok: number;
@@ -24,7 +26,7 @@ interface Sums {
   quic: number;
 }
 
-const SUMS = `SUM(reporters) AS reporters, SUM(probes) AS probes, SUM(blocked) AS blocked, SUM(ok) AS ok,
+const SUMS = `COUNT(DISTINCT day) AS sample_days, SUM(reporters) AS reporters, SUM(probes) AS probes, SUM(blocked) AS blocked, SUM(ok) AS ok,
   SUM(dns) AS dns, SUM(ip) AS ip, SUM(sni) AS sni, SUM(freeze) AS freeze, SUM(stall) AS stall,
   SUM(throttle) AS throttle, SUM(quic) AS quic`;
 
@@ -42,6 +44,7 @@ export function summarize(s: Sums) {
   }
   return {
     reporters: s.reporters,
+    sample_days: s.sample_days,
     probes: s.probes,
     blocked: share(s.blocked),
     ok: share(s.ok),
@@ -109,13 +112,18 @@ export async function handleApi(url: URL, env: Env, now = new Date()): Promise<u
       return { version: TARGETS_VERSION, targets: TARGETS.map(({ id, name, kind, host }) => ({ id, name, kind, host })) };
 
     case "/v1/summary": {
-      // Every target, whole country: the list beside the map.
+      // The service list uses the same region as the ISP table and history.
       const f = filter(url, now, 1);
+      const region = param(url, "region", REGION_CODE);
       const { results } = await db
-        .prepare(`SELECT target, ${SUMS} FROM agg_daily WHERE ${where(f)} GROUP BY target HAVING SUM(reporters) >= ?5`)
-        .bind(...base(f), min)
+        .prepare(
+          `SELECT target, ${SUMS} FROM agg_daily
+           WHERE ${where(f, ["(?5 IS NULL OR region = ?5)"])} AND reporters >= ?6 GROUP BY target`,
+        )
+        .bind(...base(f), region, min)
         .all<Sums & { target: string }>();
       return {
+        region,
         from: f.from,
         to: f.to,
         targets: results.map(({ target, ...s }) => ({ target, name: TARGET_BY_ID.get(target)?.name ?? target, ...summarize(s) })),
@@ -127,7 +135,7 @@ export async function handleApi(url: URL, env: Env, now = new Date()): Promise<u
       const t = target(url);
       const f = filter(url, now, 1);
       const { results } = await db
-        .prepare(`SELECT region, ${SUMS} FROM agg_daily WHERE ${where(f, ["target = ?5"])} GROUP BY region HAVING SUM(reporters) >= ?6`)
+        .prepare(`SELECT region, ${SUMS} FROM agg_daily WHERE ${where(f, ["target = ?5"])} AND reporters >= ?6 GROUP BY region`)
         .bind(...base(f), t, min)
         .all<Sums & { region: string }>();
       return { target: t, from: f.from, to: f.to, regions: results.map(({ region, ...s }) => ({ region, ...summarize(s) })) };
@@ -137,12 +145,12 @@ export async function handleApi(url: URL, env: Env, now = new Date()): Promise<u
       // One target, by ISP; optionally in one region.
       const t = target(url);
       const f = filter(url, now, 1);
-      const region = param(url, "region", /^[A-Z0-9]{1,3}$/);
+      const region = param(url, "region", REGION_CODE);
       const { results } = await db
         .prepare(
           `SELECT asn, MAX(as_org) AS as_org, ${SUMS} FROM agg_daily
            WHERE ${where(f, ["target = ?5", "(?6 IS NULL OR region = ?6)"])}
-           GROUP BY asn HAVING SUM(reporters) >= ?7 ORDER BY SUM(probes) DESC`,
+           AND reporters >= ?7 GROUP BY asn ORDER BY SUM(probes) DESC`,
         )
         .bind(...base(f), t, region, min)
         .all<Sums & { asn: number; as_org: string }>();
@@ -159,13 +167,13 @@ export async function handleApi(url: URL, env: Env, now = new Date()): Promise<u
       // One target, by day; optionally for one ISP and/or region.
       const t = target(url);
       const f = filter(url, now, 30);
-      const region = param(url, "region", /^[A-Z0-9]{1,3}$/);
+      const region = param(url, "region", REGION_CODE);
       const asnText = param(url, "asn", /^\d{1,10}$/);
       const { results } = await db
         .prepare(
           `SELECT day, ${SUMS} FROM agg_daily
            WHERE ${where(f, ["target = ?5", "(?6 IS NULL OR region = ?6)", "(?7 IS NULL OR asn = ?7)"])}
-           GROUP BY day HAVING SUM(reporters) >= ?8 ORDER BY day`,
+           AND reporters >= ?8 GROUP BY day ORDER BY day`,
         )
         .bind(...base(f), t, region, asnText === null ? null : Number(asnText), min)
         .all<Sums & { day: string }>();

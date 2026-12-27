@@ -21,6 +21,7 @@ const BINS = [0.1, 0.3, 0.6, 0.9];
 const BIN_LABELS = ["<10%", "10–30", "30–60", "60–90", "90%+"];
 
 const $ = (id) => document.getElementById(id);
+const layout = document.querySelector("main");
 const pct = (x) => `${Math.round(x * 100)}%`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const binOf = (share) => {
@@ -35,6 +36,7 @@ const HOUR_LABELS = ["<1 ч", "1–6", "6–24", "24–72", "72 ч+"];
 const SOURCE_NAMES = { bgp: "BGP", "ping-slash24": "активный пинг", "merit-nt": "телескоп", gtr: "Google" };
 
 const state = { target: "youtube", days: "1", net: "", region: null, layer: "auto" };
+const narrow = matchMedia("(max-width: 820px)");
 /** What the map shows right now: the chosen layer, or outages when ours has nothing for this target. */
 let mapMode = "blocks";
 let targets = [];
@@ -48,7 +50,7 @@ function readUrl() {
   state.target = p.get("t") ?? state.target;
   state.days = ["1", "7", "30"].includes(p.get("days")) ? p.get("days") : "1";
   state.net = ["home", "mobile"].includes(p.get("net")) ? p.get("net") : "";
-  state.region = /^[A-Z0-9]{1,3}$/.test(p.get("region") ?? "") ? p.get("region") : null;
+  state.region = regionShapes.has(p.get("region")) ? p.get("region") : null;
   state.layer = ["blocks", "outages"].includes(p.get("layer")) ? p.get("layer") : "auto";
 }
 
@@ -70,8 +72,6 @@ async function api(path, params = {}) {
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
 }
-
-const common = () => ({ days: state.days, net: state.net });
 
 // ---- Tooltip --------------------------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ function statRows(s) {
   const rows = [
     ["Блокировка", pct(s.blocked)],
     ["Основной способ", methodName(s.main)],
-    ["Участники", s.reporters],
+    ["Дней с данными", s.sample_days ?? "—"],
     ["Замеры", s.probes],
   ];
   for (const [k, name] of Object.entries(METHODS)) {
@@ -109,21 +109,32 @@ function statRows(s) {
 // ---- Controls -------------------------------------------------------------------------------------
 
 function initControls() {
+  $("targets").open = !narrow.matches;
+  narrow.addEventListener("change", () => ($("targets").open = !narrow.matches));
+  document.querySelector('[data-value="outages"]').disabled = !external?.ioda?.regions;
   for (const seg of document.querySelectorAll(".seg")) {
     const name = seg.dataset.name;
     for (const b of seg.querySelectorAll("button")) {
       b.addEventListener("click", () => {
         state[name] = b.dataset.value;
-        syncControls();
-        writeUrl();
         refresh();
       });
     }
   }
+  $("region").addEventListener("change", (e) => selectRegion(e.target.value || null));
   $("region-clear").addEventListener("click", () => selectRegion(null));
+  for (const id of ["region-rows", "map"]) {
+    $(id).addEventListener("click", (e) => {
+      const code = e.target.dataset.code;
+      if (code) selectRegion(state.region === code ? null : code);
+    });
+  }
+  $("retry").addEventListener("click", refresh);
 }
 
 function syncControls() {
+  $("region").value = state.region ?? "";
+  $("current-target").textContent = targetName(state.target);
   for (const seg of document.querySelectorAll(".seg")) {
     for (const b of seg.querySelectorAll("button")) {
       // The layer switch shows what the map shows (in "auto" that may be outages), not the stored choice.
@@ -136,7 +147,13 @@ function syncControls() {
 // ---- Target list ----------------------------------------------------------------------------------
 
 function renderTargets(summary) {
-  const byId = new Map(summary.targets.map((t) => [t.target, t]));
+  // The Pages mirror can update before the collector understands the region parameter.
+  const unavailable = state.region && summary.region !== state.region;
+  $("targets-hint").textContent = state.region
+    ? `Доля замеров с блокировкой · ${regionName(state.region)}`
+    : "Доля замеров с блокировкой. ≈ означает аномалии OONI за 7 дней.";
+  if (unavailable) $("targets-hint").textContent = "Региональная сводка пока недоступна.";
+  const byId = new Map(unavailable ? [] : summary.targets.map((t) => [t.target, t]));
   const rank = (t) => {
     const s = byId.get(t.id);
     if (s) return 2 + s.blocked;
@@ -145,12 +162,8 @@ function renderTargets(summary) {
   };
   const list = $("target-list");
   list.innerHTML = "";
-  const items = [
-    ...targets.filter((t) => t.kind !== "control"),
-    { id: WHITELIST, name: "Белые списки", kind: "special" },
-  ];
   for (const kind of Object.keys(GROUPS)) {
-    const group = items
+    const group = targets
       .filter((t) => t.kind === kind)
       // Ours first (by share), then OONI-only (by share), then nothing; OONI never outranks our own data.
       .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
@@ -164,9 +177,7 @@ function renderTargets(summary) {
       const s = byId.get(t.id);
       const li = document.createElement("li");
       li.setAttribute("role", "option");
-      li.tabIndex = 0;
       li.dataset.id = t.id;
-      li.setAttribute("aria-selected", String(t.id === state.target));
       const o = s ? null : ooniOf(t.id);
       li.innerHTML = s
         ? `<span class="name">${esc(t.name)}</span><span class="meter"><i data-w="${Math.round(s.blocked * 100)}"></i></span><span class="val">${pct(s.blocked)}</span>`
@@ -174,21 +185,29 @@ function renderTargets(summary) {
           ? `<span class="name">${esc(t.name)}</span><span class="meter ooni"><i data-w="${Math.round(o.share * 100)}"></i></span><span class="val ooni">≈${pct(o.share)}</span>`
           : `<span class="name">${esc(t.name)}</span><span></span><span class="val nodata-dash">—</span>`;
       li.title = s
-        ? `${t.name}: блокировка в ${pct(s.blocked)} замеров, ${s.reporters} участн.`
+        ? `${t.name} · с блокировкой ${pct(s.blocked)} · замеров ${num(s.probes)}`
         : o
           ? `${t.name}: наших данных мало; по OONI за 7 дней аномалии в ${pct(o.share)} из ${num(o.measurements)} замеров`
           : `${t.name}: мало данных`;
       const pick = () => {
         state.target = t.id;
-        writeUrl();
-        for (const x of list.querySelectorAll("[role=option]")) x.setAttribute("aria-selected", String(x.dataset.id === t.id));
-        refreshTarget();
+        if (narrow.matches) {
+          $("targets").open = false;
+          $("targets").querySelector("summary").focus();
+        }
+        refresh();
       };
       li.addEventListener("click", pick);
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           pick();
+        } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+          e.preventDefault();
+          const options = [...list.querySelectorAll("[role=option]")];
+          const i = options.indexOf(li);
+          const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: options.length - 1 };
+          options[next[e.key]]?.focus();
         }
       });
       list.append(li);
@@ -212,6 +231,7 @@ async function initMap() {
   svg.setAttribute("viewBox", `0 0 ${geo.width} ${geo.height}`);
   const ns = "http://www.w3.org/2000/svg";
   for (const r of geo.regions) {
+    $("region").add(new Option(r.name, r.code));
     const p = document.createElementNS(ns, "path");
     p.setAttribute("d", r.d);
     p.dataset.code = r.code;
@@ -236,10 +256,6 @@ async function initMap() {
     showTip(`<b>${esc(shape.name)}</b>${s ? statRows(s) : '<div class="row"><span>Мало данных</span><span></span></div>'}`, e);
   });
   svg.addEventListener("pointerleave", hideTip);
-  svg.addEventListener("click", (e) => {
-    const code = e.target.dataset?.code;
-    if (mapMode === "blocks" && code && regionData.has(code)) selectRegion(state.region === code ? null : code);
-  });
 }
 
 const hours = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} мин` : `${h.toLocaleString("ru-RU")} ч`) + " за 7 дней";
@@ -262,32 +278,27 @@ function hourBin(h) {
 /** The IODA layer: every region has a value (no outage is a value too). */
 function renderOutages(auto) {
   const regions = external.ioda.regions;
-  regionData = new Map();
   for (const [code, shape] of regionShapes) {
     const o = regions[code];
     shape.el.setAttribute("class", o ? `c${hourBin(o.hours)}` : "zero");
   }
-  $("map").classList.remove("dim");
-  $("map-empty").hidden = true;
   renderLegend("outages");
   const name = targetName(state.target);
   const why = auto
-    ? `Наших замеров по ${esc(name)} пока мало, поэтому карта показывает сбои связи по регионам ` +
-      `(<a href="https://github.com/ParmesanY/Detour-Map/releases/latest" rel="noopener" target="_blank">помочь карте замером</a>). `
+    ? `По ${esc(name)} пока мало замеров. ${link("https://github.com/ParmesanY/Detour-Map/releases/latest", "Помочь карте")} · `
     : "";
   $("map-note").innerHTML =
-    `${why}Сбои связи — когда регион заметно пропадает из интернета (BGP, активный пинг, телескоп) по данным ` +
-    `<a href="${esc(external.ioda.url)}" rel="noopener" target="_blank">IODA</a>, ${esc(fmtDate(external.ioda.since))} — ${esc(fmtDate(external.ioda.until))}. ` +
-    `Отключения мобильного интернета с «белыми списками» видны не всегда.` +
+    `${why}${link(external.ioda.url, "IODA")} отслеживает доступность сети в регионе в целом. Отключения мобильного интернета видны не всегда.` +
     radarNote();
   $("map-note").hidden = false;
-  $("map-sub").textContent = "сбои связи по регионам за 7 дней · IODA";
+  $("target-name").textContent = "Сбои связи";
+  $("map-sub").textContent = `IODA · ${fmtDate(external.ioda.since)} — ${fmtDate(external.ioda.until)}`;
 
   $("region-head").innerHTML = `<tr><th>Регион</th><th class="num">События</th><th class="num">Сбои</th><th>Кто заметил</th></tr>`;
   const rows = Object.entries(regions).sort((a, b) => b[1].hours - a[1].hours);
   $("region-rows").innerHTML = rows.length
     ? rows
-        .map(([code, o]) => `<tr><td>${esc(regionName(code))}</td><td class="num">${o.events}</td><td class="num">${esc(hours(o.hours))}</td><td class="method">${esc(o.sources.map((s) => SOURCE_NAMES[s] ?? s).join(", "))}</td></tr>`)
+        .map(([code, o]) => `<tr><td>${regionButton(code)}</td><td class="num">${o.events}</td><td class="num">${esc(hours(o.hours))}</td><td class="method">${esc(o.sources.map((s) => SOURCE_NAMES[s] ?? s).join(", "))}</td></tr>`)
         .join("")
     : `<tr class="empty"><td colspan="4">За неделю сбоев не замечено</td></tr>`;
 }
@@ -296,66 +307,97 @@ function regionName(code) {
   return regionShapes.get(code)?.name ?? code;
 }
 
+function regionButton(code) {
+  if (!regionShapes.has(code)) return esc(code || "—");
+  return `<button class="link" data-code="${esc(code)}">${esc(regionName(code))}</button>`;
+}
+
 function renderMap(map) {
-  regionData = new Map(map.regions.map((r) => [r.region, r]));
   for (const [code, shape] of regionShapes) {
     const s = regionData.get(code);
-    shape.el.setAttribute("class", s ? `has-data c${binOf(s.blocked)}` : "nodata");
-    shape.el.classList.toggle("active", code === state.region);
+    shape.el.setAttribute("class", s ? `c${binOf(s.blocked)}` : "nodata");
   }
-  $("map").classList.toggle("dim", Boolean(state.region));
-  $("map-empty").hidden = map.regions.length > 0;
-  $("map-note").hidden = true;
+  $("map-note").hidden = map.regions.length > 0;
   renderLegend("blocks");
   if (map.regions.length === 0) {
     // Say what other sources know instead of just "no data".
     const o = ooniOf(state.target);
-    $("map-empty").innerHTML =
-      "Пока данных мало: регион появляется на карте, когда его подтвердили минимум три разных человека." +
+    $("map-note").innerHTML =
+      "Для публикации нужны замеры с трёх разных IP-адресов за одни сутки в одной сети региона. " +
       (o
-        ? `<br><br>По данным OONI за неделю у ${esc(targetName(state.target))} аномалии в <b>${pct(o.share)}</b> из ${num(o.measurements)} замеров — по провайдерам ниже. Регионы OONI не различает.`
+        ? `За неделю OONI зафиксировала аномалии в <b>${pct(o.share)}</b> из ${num(o.measurements)} замеров по стране. `
         : "") +
-      `<br><br><a href="https://github.com/ParmesanY/Detour-Map/releases/latest" rel="noopener" target="_blank">Помочь карте: скачать detour-probe</a> — замер своего провайдера за минуту.`;
+      link("https://github.com/ParmesanY/Detour-Map/releases/latest", "Скачать detour-probe");
   }
 
-  $("region-head").innerHTML = `<tr><th>Регион</th><th class="num">Участники</th><th class="num">Блокировка</th><th>Основной способ</th></tr>`;
-  const rows = [...map.regions].sort((a, b) => b.blocked - a.blocked || b.reporters - a.reporters);
+  $("region-head").innerHTML = `<tr><th>Регион</th><th class="num">Замеры</th><th class="num">Блокировка</th><th>Основной способ</th></tr>`;
+  const rows = [...map.regions].sort((a, b) => b.blocked - a.blocked || b.probes - a.probes);
   $("region-rows").innerHTML = rows.length
     ? rows
-        .map((r) => `<tr><td>${esc(regionName(r.region || "—"))}</td><td class="num">${r.reporters}</td><td class="num">${pct(r.blocked)}</td><td class="method">${esc(methodName(r.main))}</td></tr>`)
+        .map((r) => `<tr><td>${regionButton(r.region)}</td><td class="num">${r.probes}</td><td class="num">${pct(r.blocked)}</td><td class="method">${esc(methodName(r.main))}</td></tr>`)
         .join("")
-    : `<tr class="empty"><td colspan="4">Нет регионов с тремя и более участниками</td></tr>`;
+    : `<tr class="empty"><td colspan="4">Нет регионов с достаточным числом замеров за сутки</td></tr>`;
 }
 
 function selectRegion(code) {
   state.region = code;
-  writeUrl();
+  refresh();
+}
+
+function renderRegion(country) {
+  const code = state.region;
   for (const [c, shape] of regionShapes) shape.el.classList.toggle("active", c === code);
   $("map").classList.toggle("dim", Boolean(code));
-  $("region-bar").hidden = !code;
-  if (code) $("region-name").textContent = regionName(code);
-  refreshDetails();
+  const marker = $("region-marker");
+  marker.hidden = !code;
+  if (code) {
+    const { cx, cy } = regionShapes.get(code);
+    const { width, height } = $("map").viewBox.baseVal;
+    marker.style.left = `${(cx / width) * 100}%`;
+    marker.style.top = `${(cy / height) * 100}%`;
+  }
+  for (const b of $("region-rows").querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.code === code));
+  }
+  $("region-bar").hidden = !code && (mapMode === "outages" || !country);
+  if ($("region-bar").hidden) return;
+  $("region-name").textContent = code ? regionName(code) : "Вся страна";
+  $("region-clear").hidden = !code;
+  const stats = $("region-stats");
+  const stat = (name, value) => `<span><span class="label">${name}</span><b>${esc(value)}</b></span>`;
+  if (mapMode === "outages") {
+    const o = external.ioda.regions[code];
+    stats.innerHTML = o
+      ? stat("Сбои связи", hours(o.hours)) + stat("События", o.events) + stat("Кто заметил", o.sources.map((s) => SOURCE_NAMES[s] ?? s).join(", "))
+      : "<span>За 7 дней IODA не зафиксировала сбоев</span>";
+    return;
+  }
+  const s = code ? regionData.get(code) : country;
+  stats.innerHTML =
+    (s ? stat(state.target === WHITELIST ? "Белые списки" : "С блокировкой", pct(s.blocked)) : "<span>Мало замеров в регионе</span>") +
+    (code && country ? stat("По стране", pct(country.blocked)) : "") +
+    (s ? stat("Замеры", num(s.probes)) : "") +
+    (s?.sample_days && state.days !== "1" ? stat("Дней с данными", `${s.sample_days} из ${state.days}`) : "") +
+    (s?.main ? stat("Основной способ", methodName(s.main)) : "");
 }
 
 // ---- ISPs -----------------------------------------------------------------------------------------
 
 function renderIsps(data) {
-  const where = state.region ? regionName(state.region) : "вся страна";
-  $("isps-sub").textContent = where;
   $("isp-rows").innerHTML = data.isps.length
     ? data.isps
         .map(
           (i) => `<tr>
             <td>${esc(i.as_org || "—")}<span class="asn">AS${i.asn}</span></td>
-            <td class="num">${i.reporters}</td>
+            <td class="num">${i.probes}</td>
             <td><span class="bar"><span class="meter"><i data-w="${Math.round(i.blocked * 100)}"></i></span>${pct(i.blocked)}</span></td>
             <td class="method">${esc(methodName(i.main))}</td>
           </tr>`,
         )
         .join("")
-    : `<tr class="empty"><td colspan="4">Нет провайдеров с тремя и более участниками</td></tr>`;
+    : `<tr class="empty"><td colspan="4">Нет провайдеров с достаточным числом замеров за сутки</td></tr>`;
   // OONI knows ISPs but not regions: its rows only for the whole country, under their own heading.
-  const o = state.region ? null : ooniOf(state.target);
+  const o = ooniOf(state.target);
   if (o && o.raw.asns?.length) {
     $("isp-rows").innerHTML +=
       `<tr class="src-head"><td colspan="4">OONI, 7 дней: замеры и доля аномалий</td></tr>` +
@@ -372,13 +414,11 @@ function renderIsps(data) {
         })
         .join("");
   }
-  applyMeters();
 }
 
 // ---- History --------------------------------------------------------------------------------------
 
 function renderHistory(data) {
-  $("history-sub").textContent = state.region ? regionName(state.region) : "вся страна";
   const svg = $("history");
   const W = 520;
   const H = 180;
@@ -402,8 +442,8 @@ function renderHistory(data) {
     out += `<text class="tick" x="${m.l - 6}" y="${y(v) + 3}" text-anchor="end">${v * 100}%</text>`;
   }
   // OONI, whole country only (it has no regions): a line over our bars, same 0–100% axis.
-  const ooni = state.region ? null : ooniOf(state.target);
-  const ooniByDay = new Map((ooni?.raw.days ?? []).filter((d) => d.measurements >= 5).map((d) => [d.day, d]));
+  const ooni = ooniOf(state.target);
+  const ooniByDay = new Map((ooni?.raw.days ?? []).filter((d) => d.measurements >= 5 && days.includes(d.day)).map((d) => [d.day, d]));
   const ooniShare = (d) => (d.anomaly + d.confirmed) / d.measurements;
   $("history-legend").hidden = ooniByDay.size === 0;
 
@@ -454,7 +494,7 @@ function renderHistory(data) {
   }
 
   if (data.days.length === 0 && ooniByDay.size === 0) {
-    out += `<text class="empty" x="${m.l + iw / 2}" y="${m.t + ih / 2}" text-anchor="middle">Пока нет дней с тремя и более участниками</text>`;
+    out += `<text class="empty" x="${m.l + iw / 2}" y="${m.t + ih / 2}" text-anchor="middle">Пока нет дней с достаточным числом замеров за сутки</text>`;
   }
   svg.innerHTML = out;
   for (const hit of svg.querySelectorAll(".hit")) {
@@ -592,6 +632,7 @@ function radarBlock() {
 /** OONI's view of a target over 7 days, or null when it has too few measurements to say anything. */
 const OONI_MIN = 30;
 function ooniOf(id) {
+  if (state.region) return null; // OONI has no regional breakdown.
   const o = external?.ooni?.targets?.[id];
   if (!o || o.error || !(o.measurements >= OONI_MIN)) return null;
   return { share: (o.anomaly + o.confirmed) / o.measurements, measurements: o.measurements, raw: o };
@@ -606,40 +647,23 @@ function hostOf(id) {
 // ---- Refresh --------------------------------------------------------------------------------------
 
 function targetName(id) {
-  return id === WHITELIST ? "Белые списки (доля отчётов)" : targets.find((t) => t.id === id)?.name ?? id;
+  return targets.find((t) => t.id === id)?.name ?? id;
 }
 
-async function refreshDetails() {
-  const region = state.region;
-  const [isps, history] = await Promise.all([
-    api("isps", { target: state.target, region, ...common() }),
-    api("history", { target: state.target, region, net: state.net, days: 30 }),
-  ]);
-  renderIsps(isps);
-  renderHistory(history);
-}
-
-async function refreshTarget() {
+function renderLayer(map) {
   $("target-name").textContent = targetName(state.target);
   const period = { 1: "за сутки", 7: "за 7 дней", 30: "за 30 дней" }[state.days];
   const net = { "": "", home: ", домашний интернет", mobile: ", мобильный интернет" }[state.net];
-  $("map-sub").textContent = `доля замеров с блокировкой ${period}${net}`;
-  const map = await api("map", { target: state.target, ...common() });
+  const metric = state.target === WHITELIST ? "Доля отчётов" : "Блокировки";
+  $("map-sub").textContent = `${metric} ${period}${net}`;
   const haveOutages = Boolean(external?.ioda?.regions);
   const auto = state.layer === "auto" && map.regions.length === 0 && haveOutages;
   mapMode = (state.layer === "outages" && haveOutages) || auto ? "outages" : "blocks";
   if (mapMode === "outages") {
-    state.region = null;
     renderOutages(auto);
   } else {
     renderMap(map);
   }
-  syncControls();
-  if (state.region && !regionData.has(state.region)) state.region = null;
-  $("region-bar").hidden = !state.region;
-  if (state.region) $("region-name").textContent = regionName(state.region);
-  renderExternal();
-  await refreshDetails();
 }
 
 // ---- VPN transports by ISP -----------------------------------------------------------------------
@@ -658,7 +682,7 @@ function renderTransports(data) {
       rows.push(`<tr>
         <td>${i === 0 ? `${esc(isp.as_org || "—")}<span class="asn">AS${isp.asn}</span>` : ""}</td>
         <td>${esc(TRANSPORT_NAMES[t.transport] || t.transport)}</td>
-        <td class="num">${t.reporters}</td>
+        <td class="num">${t.checks}</td>
         <td><span class="bar"><span class="meter"><i data-w="${Math.round(t.ok * 100)}"></i></span>${pct(t.ok)}</span></td>
         <td><span class="bar"><span class="meter frozen"><i data-w="${Math.round(t.frozen * 100)}"></i></span>${pct(t.frozen)}</span></td>
       </tr>`);
@@ -666,38 +690,81 @@ function renderTransports(data) {
   }
   $("vpn-rows").innerHTML = rows.length
     ? rows.join("")
-    : `<tr class="empty"><td colspan="5">Пока мало данных: провайдер появляется, когда о протоколе сообщили трое и больше</td></tr>`;
-  applyMeters();
+    : `<tr class="empty"><td colspan="5">Пока нет протоколов с достаточным числом замеров за сутки</td></tr>`;
 }
 
-async function refreshTransports() {
+let shown = {};
+let revision = 0;
+
+async function refresh() {
+  const id = ++revision;
+  const { target, region, days, net, layer } = state;
+  const filters = { days, net };
+  // The collector rebuilds aggregates every quarter hour, including at the UTC day boundary.
+  const interval = Math.floor(Date.now() / (15 * 60_000));
+  const sameFilters = days === shown.days && net === shown.net && interval === shown.interval;
+  const sameList = sameFilters && region === shown.region;
+  const sameMap = sameFilters && target === shown.target;
+  const sameDetails = sameList && sameMap;
+  writeUrl();
+  syncControls();
+  hideTip();
+  $("load-error").hidden = true;
+  layout.setAttribute("aria-busy", "true");
   try {
-    renderTransports(await api("transport-isps", common()));
-  } catch {
-    renderTransports(null);
+    const [country, local, map, isps, history, vpn] = await Promise.all([
+      sameFilters ? shown.country : api("summary", filters),
+      region && !sameList ? api("summary", { ...filters, region }) : null,
+      sameMap ? shown.map : api("map", { target, ...filters }),
+      sameDetails ? null : api("isps", { target, region, ...filters }),
+      sameDetails ? null : api("history", { target, region, net, days: 30 }),
+      sameFilters ? null : api("transport-isps", filters).catch(() => null),
+    ]);
+    // A slow response for an earlier selection must never overwrite the new one.
+    if (id !== revision) return;
+    if (!sameList) renderTargets(local ?? country);
+    for (const item of $("target-list").querySelectorAll("[role=option]")) {
+      const selected = item.dataset.id === target;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+    }
+    if (!sameMap) regionData = new Map(map.regions.map((r) => [r.region, r]));
+    if (!sameMap || layer !== shown.layer || (mapMode === "blocks" && !map.regions.length)) renderLayer(map);
+    renderRegion(country.targets.find((t) => t.target === target));
+    if (!sameDetails) {
+      const scope = `${targetName(target)} · ${region ? regionName(region) : "вся страна"}`;
+      $("isps-sub").textContent = $("history-sub").textContent = scope;
+      renderIsps(isps);
+      renderHistory(history);
+    }
+    if (target !== shown.target) renderExternal();
+    if (!sameFilters) renderTransports(vpn);
+    applyMeters();
+    shown = { ...state, interval, country, map };
+    syncControls();
+  } catch (error) {
+    if (id !== revision) return;
+    $("load-error").hidden = false;
+    console.error(error);
+  } finally {
+    if (id === revision) layout.setAttribute("aria-busy", "false");
   }
 }
 
-async function refresh() {
-  const summary = await api("summary", common());
-  renderTargets(summary);
-  applyMeters();
-  await Promise.all([refreshTarget(), refreshTransports()]);
-}
-
 async function main() {
-  readUrl();
-  initControls();
-  syncControls();
   const [list, , ext] = await Promise.all([api("targets"), initMap(), loadExternal()]);
-  targets = list.targets;
+  targets = list.targets.filter((t) => t.kind !== "control");
+  targets.push({ id: WHITELIST, name: "Белые списки", kind: "special" });
   external = ext;
-  if (state.target !== WHITELIST && !targets.some((t) => t.id === state.target)) state.target = "youtube";
-  writeUrl();
+  readUrl();
+  if (!targets.some((t) => t.id === state.target)) state.target = "youtube";
+  initControls();
   await refresh();
 }
 
-main().catch((e) => {
-  $("map-empty").hidden = false;
-  $("map-empty").textContent = `Не удалось загрузить данные: ${e.message}`;
+main().catch((error) => {
+  layout.setAttribute("aria-busy", "false");
+  $("load-error").hidden = false;
+  $("retry").addEventListener("click", () => location.reload());
+  console.error(error);
 });

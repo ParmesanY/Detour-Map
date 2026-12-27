@@ -73,6 +73,22 @@ describe("aggregation and the read API", () => {
     await runMaintenance(env.DB, NOW);
   }
 
+  it("never adds thin daily cells to pass the threshold or change a published result", async () => {
+    for (const offset of [3, 2, 1]) {
+      const day = new Date(NOW.getTime() - offset * 86400000);
+      await ingest(env, makeReport(), origin(1), day);
+      await runMaintenance(env.DB, day);
+    }
+    const path = "/v1/map?target=x&days=7";
+    expect((await api(path)).regions).toEqual([]);
+    expect((await api("/v1/isps?target=x&days=7")).isps).toEqual([]);
+    expect((await api("/v1/summary?days=7")).targets).toEqual([]);
+    await seed();
+    expect((await api(path)).regions).toEqual([
+      expect.objectContaining({ region: "MOW", sample_days: 1, probes: 3, blocked: 1 }),
+    ]);
+  });
+
   it("map shows regions with enough reporters only", async () => {
     await seed();
     const map = await api("/v1/map?target=x");
@@ -99,13 +115,29 @@ describe("aggregation and the read API", () => {
     expect(isps.isps.map((i: any) => i.as_org)).toEqual(["Rostelecom"]);
 
     const summary = await api("/v1/summary");
+    expect(summary.region).toBeNull();
     const x = summary.targets.find((t: any) => t.target === "x");
     expect(x.name).toBe("X (Twitter)");
-    expect(x.reporters).toBe(5);
+    expect(x.reporters).toBe(3); // exclude the hidden daily cell from totals too
     expect(x.blocked).toBe(1);
 
     const history = await api("/v1/history?target=x&region=MOW");
     expect(history.days).toEqual([expect.objectContaining({ day: "2026-11-16", reporters: 3 })]);
+  });
+
+  it("scopes the service list to the selected region without publishing small groups", async () => {
+    await seed();
+    for (let i = 6; i <= 8; i++) {
+      await ingest(env, makeReport({}, { net: "mobile" }), origin(i, { region: "TA" }), NOW);
+    }
+    await runMaintenance(env.DB, NOW);
+
+    const summary = await api("/v1/summary?region=TA&days=7");
+    expect(summary.region).toBe("TA");
+    expect(summary.targets).toContainEqual(expect.objectContaining({ target: "x", probes: 3, blocked: 0, sample_days: 1 }));
+    expect((await api("/v1/summary?region=TA&net=home")).targets).toEqual([]);
+    expect((await api("/v1/summary?region=SPE")).targets).toEqual([]);
+    expect((await api("/v1/summary")).targets).toContainEqual(expect.objectContaining({ target: "x", probes: 6, blocked: 0.5 }));
   });
 
   it("whitelist reports are counted under _whitelist", async () => {
@@ -142,5 +174,6 @@ describe("aggregation and the read API", () => {
     await expect(api("/v1/map?target=nope")).rejects.toThrow("unknown target");
     await expect(api("/v1/map?target=x&days=500")).rejects.toThrow();
     await expect(api("/v1/isps?target=x&region=';--")).rejects.toThrow("bad region");
+    await expect(api("/v1/summary?region=TOOLONG")).rejects.toThrow("bad region");
   });
 });
