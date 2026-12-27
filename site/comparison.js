@@ -53,7 +53,7 @@ function sourceLines(series, source, visible) {
 }
 
 // Use one method across all networks. Prefer wider coverage, then more days with data.
-export function compareHistory(series, dates, preferred = "auto") {
+export function compareHistory(series, dates, preferred = "auto", commonOnly = false) {
   const visible = new Set(dates);
   const detour = sourceLines(series, "detour", visible);
   const ooni = sourceLines(series, "ooni", visible);
@@ -66,6 +66,11 @@ export function compareHistory(series, dates, preferred = "auto") {
   const source = both && preferred !== "auto" ? preferred : preferOoni ? "ooni" : "detour";
   const lines = source === "ooni" ? ooni : detour;
   const sampled = dates.filter((day) => lines.some((line) => line.points.has(day)));
-  const common = sampled.filter((day) => lines.every((line) => line.points.has(day))).length;
-  return { source, both, lines, sampled, common };
+  const shared = sampled.filter((day) => lines.every((line) => line.points.has(day)));
+  // Keep the source fixed and recompute weighted totals on the same dates for every network.
+  return {
+    source, both, hasData: sampled.length > 0, common: shared.length,
+    sampled: commonOnly ? shared : sampled,
+    lines: commonOnly && shared.length < sampled.length ? sourceLines(series, source, new Set(shared)) : lines,
+  };
 }

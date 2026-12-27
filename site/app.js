@@ -41,7 +41,7 @@ const SOURCE_NAMES = { bgp: "BGP", "ping-slash24": "активный пинг", 
 
 const state = {
   target: "youtube", days: "1", net: "", region: null, layer: "auto", asns: [], source: "auto",
-  period: "30", from: null, to: null,
+  period: "30", from: null, to: null, commonOnly: false,
 };
 const narrow = matchMedia("(max-width: 820px)");
 /** What the map shows right now: the chosen layer, or outages when ours has nothing for this target. */
@@ -62,6 +62,7 @@ function readUrl() {
   state.to = p.get("to");
   state.period = p.has("from") || p.has("to") ? "custom" : p.get("period") ?? "30";
   state.source = state.asns.length > 1 && ["detour", "ooni"].includes(p.get("source")) ? p.get("source") : "auto";
+  state.commonOnly = state.asns.length > 1 && p.get("common") === "1";
   state.layer = ["blocks", "outages"].includes(p.get("layer")) ? p.get("layer") : "auto";
 }
 
@@ -77,6 +78,7 @@ function writeUrl() {
     p.set("to", state.to);
   } else if (state.period !== "30") p.set("period", state.period);
   if (state.source !== "auto") p.set("source", state.source);
+  if (state.commonOnly) p.set("common", "1");
   if (state.layer !== "auto") p.set("layer", state.layer);
   history.replaceState(null, "", `?${p}`);
 }
@@ -139,6 +141,10 @@ function initControls() {
     }
   }
   $("history-dates").addEventListener("change", changeDates);
+  $("common-only").addEventListener("change", (e) => {
+    state.commonOnly = e.target.checked;
+    refresh();
+  });
   $("region").addEventListener("change", (e) => selectRegion(e.target.value || null));
   $("region-clear").addEventListener("click", () => selectRegion(null));
   for (const id of ["region-rows", "map"]) {
@@ -159,6 +165,7 @@ function syncControls() {
   document.querySelector('[data-value="outages"]').disabled = !external?.ioda?.regions;
   for (const a of document.querySelectorAll("a[data-check]")) a.search = location.search;
   $("region").value = state.region ?? "";
+  $("common-only").checked = state.commonOnly;
   $("current-target").textContent = targetName(state.target);
   for (const seg of document.querySelectorAll(".seg")) {
     for (const b of seg.querySelectorAll("button")) {
@@ -540,7 +547,10 @@ function initProviderPicker() {
     const asns = toggleProvider(state.asns, asn);
     if (asns !== state.asns) {
       state.asns = asns;
-      if (asns.length < 2) state.source = "auto";
+      if (asns.length < 2) {
+        state.source = "auto";
+        state.commonOnly = false;
+      }
       syncProvider();
       refresh();
     }
@@ -612,7 +622,7 @@ function renderHistory(series, days, status) {
   $("history-error").hidden = !status.error;
   $("compare-metric").hidden = series.length === 1;
   if (series.length > 1) {
-    const comparison = compareHistory(series, days, state.source);
+    const comparison = compareHistory(series, days, state.source, state.commonOnly);
     renderComparison(comparison, days.length, status, label);
     showHistory(svg, days, comparison.sampled, new Map(), comparison.lines);
     return;
@@ -673,13 +683,16 @@ function seriesKey(index) {
   return `<svg class="series-key tone-${index}" width="22" height="12" aria-hidden="true"><path class="trace-line" d="M0 6h22"/>${pointShape(index, 11, 6)}</svg>`;
 }
 
-function renderComparison({ source, both, lines, sampled, common }, length, status, label) {
+function renderComparison({ source, both, lines, sampled, common, hasData }, length, status, label) {
   chartSource = source;
   $("history-sources").hidden = !both;
-  $("metric-label").textContent = !sampled.length ? "" : source === "ooni" ? "OONI · аномалии и блокировки" : `Detour · ${label}`;
+  $("metric-label").textContent = !hasData ? "" : source === "ooni" ? "OONI · аномалии и блокировки" : `Detour · ${label}`;
+  $("common-count").textContent = !common && (status.loading || status.error) ? "" : `${common} из ${length}`;
+  const noOverlap = hasData && !sampled.length && !status.error;
+  const empty = status.loading ? "Загрузка…" : noOverlap ? "Нет общих дней" : "Нет данных";
   $("history-legend").innerHTML = lines.map(({ asn, points, total, share }, index) => {
     const name = esc(providerName(asn));
-    const volume = total ? `Дней · ${points.size} &nbsp; Замеров · ${num(total)}` : status.loading ? "Загрузка…" : "Нет данных";
+    const volume = total ? `Дней · ${points.size} &nbsp; Замеров · ${num(total)}` : empty;
     return `<div class="compare-entry">
       <button type="button" class="series-toggle" data-line="${asn}" title="Выделить линию на графике" aria-pressed="false"${total ? "" : " disabled"}>
         ${seriesKey(index)}
@@ -703,9 +716,12 @@ function renderComparison({ source, both, lines, sampled, common }, length, stat
   }
   const notes = [];
   if (sampled.length) {
-    notes.push(`Дней с замерами у всех сетей · ${common} из ${length}. Пропуски означают отсутствие данных.`);
-    if (source === "ooni") notes.push("Учитываются дни с 5 и более замерами. Аномалия сама по себе не доказывает блокировку.");
+    notes.push(state.commonOnly
+      ? "График, проценты и таблица учитывают только дни с замерами у всех сетей."
+      : "Пропуски означают отсутствие данных.");
+    if (source === "ooni") notes.push("Для OONI нужно не менее 5 замеров в день на сеть. Аномалия сама по себе не доказывает блокировку.");
   } else if (status.loading) notes.push("Загружаем историю…");
+  else if (noOverlap) notes.push("Нет дней с замерами у всех выбранных сетей. Измените период или снимите флажок «Только общие дни».");
   else if (!status.error) notes.push("За выбранный период нет данных для этих сетей.");
   if (state.region || state.net) notes.push("Для данных OONI выберите всю страну и любое подключение.");
   else if (status.ooniUnavailable) notes.push("Данные OONI временно недоступны.");
@@ -1052,7 +1068,7 @@ async function refresh() {
   const sameDetails = sameList && sameMap;
   const sameScope = target === shown.target && region === shown.region && net === shown.net && interval === shown.interval;
   const sameHistory = sameScope && asns === shown.asns && source === shown.source && !shown.historyError
-    && state.from === shown.from && state.to === shown.to;
+    && state.from === shown.from && state.to === shown.to && state.commonOnly === shown.commonOnly;
   const offline = shown.offline && shown.interval === interval;
   const get = (path, params) => offline ? null : api(API_BASE, path, params);
   writeUrl();

@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=5">
-  <script type="module" src="app.js?v=5"></script>
+  <link rel="stylesheet" href="style.css?v=6">
+  <script type="module" src="app.js?v=6"></script>
 </head>
 <body>
   <header class="top">
@@ -136,11 +136,15 @@
               <button role="radio" data-value="detour">Detour</button>
               <button role="radio" data-value="ooni">OONI</button>
             </div>
+            <label class="common-filter" title="Учитывать только дни с замерами у всех выбранных сетей">
+              <input type="checkbox" id="common-only" aria-controls="history-legend history history-table">Только общие дни
+              <span id="common-count"></span>
+            </label>
           </div>
           <p class="map-note" id="history-error" hidden role="alert">Часть данных истории недоступна. <button class="link" id="history-retry">Повторить</button></p>
           <div id="history-legend" class="chart-legend" role="status"></div>
           <svg id="history" class="history" role="img" aria-labelledby="history-title history-provider" aria-describedby="history-legend"></svg>
-          <p class="history-note" id="history-note"></p>
+          <p class="history-note" id="history-note" role="status"></p>
           <details class="table-view" id="history-table">
             <summary>Замеры по дням</summary>
             <table class="data">

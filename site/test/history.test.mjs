@@ -211,14 +211,46 @@ test("one source per comparison with weighted totals, real zeroes, missing netwo
   assert.equal(auto.lines[0].share, 4 / 20);
   assert.equal(auto.lines[0].points.get(dates[0]).share, 0);
   assert.ok(!auto.lines[0].points.has(dates[1]));
+  const shared = compareHistory(series, dates, "auto", true);
+  assert.equal(shared.source, "ooni");
+  assert.deepEqual(shared.sampled, [dates[2]]);
+  assert.deepEqual(shared.lines.map((l) => [l.total, l.share]), [[5, 4 / 5], [8, 4 / 8]]);
   const ours = compareHistory(series, dates, "detour");
   assert.equal(ours.lines[0].share, 7 / 25);
   assert.equal(ours.lines[1].share, null);
   assert.equal(ours.lines[1].points.size, 0);
   assert.equal(ours.common, 0);
+  const none = compareHistory(series, dates, "detour", true);
+  assert.equal(none.source, "detour");
+  assert.ok(none.both && none.hasData);
+  assert.deepEqual(none.sampled, []);
+  assert.ok(none.lines.every((l) => !l.points.size && !l.total && l.share === null));
   const scoped = compareHistory(series.map((s) => ({ ...s, ooni: [] })), dates, "ooni");
   assert.equal(scoped.source, "detour");
   assert.equal(scoped.both, false);
+});
+
+test("shared days require every network and recompute weighted shares without filling gaps", () => {
+  const dates = ["2026-12-24", "2026-12-25", "2026-12-26"];
+  const series = [12389, 8359, 8402, 31213].map((asn, i) => ({
+    asn, ooni: [],
+    days: [
+      { day: dates[0], probes: 18, blocked: 0 },
+      { day: dates[1], probes: i === 3 ? 0 : 80, blocked: 1 },
+      { day: dates[2], probes: 2, blocked: 1 },
+      { day: "2026-12-27", probes: 100, blocked: 1 },
+    ],
+  }));
+  const shared = compareHistory(series, dates, "auto", true);
+  assert.equal(shared.common, 2);
+  assert.deepEqual(shared.sampled, [dates[0], dates[2]]);
+  for (const line of shared.lines) {
+    assert.deepEqual([...line.points.keys()], shared.sampled);
+    assert.equal(line.total, 20);
+    assert.equal(line.share, 0.1);
+  }
+  assert.equal(compareHistory(series, dates).lines[0].total, 100);
+  assert.equal(compareHistory(series.slice(0, 3), dates, "auto", true).common, 3);
 });
 
 test("when both sources cover the same networks, compare the longer series by default", () => {

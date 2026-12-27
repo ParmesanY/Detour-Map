@@ -58,8 +58,11 @@ Choose the last 7, 14, 30 or 90 days independently of the map window.
 Custom dates can cover any part of the last 90 days, including both endpoints. Days follow UTC.
 Today's counts are partial. Links preserve the rolling period (for example `period=90`) or fixed dates (`from` and `to`).
 The chart defaults to 30 days.
-Each percentage uses all available measurements for that network within the selected period.
-Hover or tap to see daily values. Gaps and dashes represent missing data. When both sources are available,
+By default, each percentage uses all available measurements for that network within the selected period.
+Enable [Only shared days](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&asn=31213&period=90&common=1)
+to limit the chart, percentages and table to dates with measurements for every selected network.
+The count beside the checkbox shows how many days qualify. Links preserve this setting (`common=1`).
+Hover or tap to see daily values. Skipped dates leave gaps in the chart. When both sources are available,
 the Detour and OONI buttons switch all lines together.
 
 Detour's blocked share follows the region and connection type. OONI appears only with the whole country
