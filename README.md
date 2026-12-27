@@ -51,6 +51,15 @@ are too few measurements to publish. OONI and VPN protocol results are countrywi
 
 ## Quick start
 
+[**Check my network in the browser**](https://parmesany.github.io/Detour-Map/check/). Choose the sites and start
+the check. The browser waits up to eight seconds for a response. Even an error page can respond.
+A missing response alone cannot establish the cause of an outage.
+
+For details, run `detour-probe --net home` or `detour-probe --net mobile`. Open `detour-probe-report.json`
+on the same page for a local review. To contribute a measurement from today (UTC), inspect the payload
+and confirm submission from the same network with VPN and proxy off. The page strips DNS answer addresses
+and unrelated fields.
+
 **Download** [detour-probe](https://github.com/ParmesanY/Detour-Map/releases/latest) for Windows or Linux: no install, no .NET
 needed, checksums in `SHA256SUMS.txt`. Run it from a terminal: `detour-probe trace x.com`. Nothing is sent anywhere unless
 you ask for it.
@@ -121,7 +130,9 @@ would, so reports made with one are refused.
 - **Daily threshold.** Only daily groups with at least three distinct IP pseudonyms contribute to published results. The site counts measurements. The API field `reporters` sums daily counts and cannot identify unique people across days.
 - **No site names you didn't choose to share.** Tune results carry a site only if it is in the public
   [target list](spec/targets.json).
-- **The site loads nothing from third parties**: no analytics, fonts, map tiles or CDNs, with a strict CSP.
+- **The map loads no third-party analytics, fonts or map tiles.** The separate network check contacts the selected
+  sites only after you start it. The sites see your connection's IP. The browser sends HEAD requests without cookies
+  and keeps these results in the current tab.
 
 ## Data and licenses
 
@@ -174,7 +185,11 @@ npm run db:migrate:local
 npm run seed:local     # invented numbers, local database only
 npm run dev            # http://localhost:8787
 npm test               # vitest in workerd against a local D1
+npm run test:check     # build and test /check/ without live network probes
 ```
+
+For static hosting, run `npm run build:check` in `collector` before publishing `site/public`.
+Wrangler and GitHub Pages do this automatically. The build reuses the collector's validator and classifier.
 
 Deploying your own instance: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (put the id into
 `wrangler.jsonc`), `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

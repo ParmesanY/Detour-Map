@@ -1,10 +1,9 @@
 // Detour Map front end: no dependencies. On the main site everything comes from the same origin (/v1 API,
 // regions.json); the GitHub Pages mirror asks the collector for /v1 and carries the rest itself.
 
-const COLLECTOR = "https://detour-map-collector.detour-map-collector.workers.dev";
+import { API_BASE, ON_PAGES } from "./api.js";
+
 const PAGES = "https://parmesany.github.io/Detour-Map/";
-const ON_PAGES = location.hostname.endsWith("github.io");
-const API_BASE = ON_PAGES ? COLLECTOR : "";
 
 const METHODS = {
   dns: "DNS-подмена",
@@ -16,6 +15,7 @@ const METHODS = {
 };
 const GROUPS = { site: "Сервисы", hosting: "Хостинги (VPN-серверы)", ip: "Адреса", special: "Режим сети" };
 const WHITELIST = "_whitelist";
+const HELP_MAP = '<a data-check href="check/#how">Помочь карте</a>';
 /** Upper bounds of the blocked-share classes c0..c3; c4 is the rest. */
 const BINS = [0.1, 0.3, 0.6, 0.9];
 const BIN_LABELS = ["<10%", "10–30", "30–60", "60–90", "90%+"];
@@ -133,6 +133,7 @@ function initControls() {
 }
 
 function syncControls() {
+  for (const a of document.querySelectorAll("a[data-check]")) a.search = location.search;
   $("region").value = state.region ?? "";
   $("current-target").textContent = targetName(state.target);
   for (const seg of document.querySelectorAll(".seg")) {
@@ -285,7 +286,7 @@ function renderOutages(auto) {
   renderLegend("outages");
   const name = targetName(state.target);
   const why = auto
-    ? `По ${esc(name)} пока мало замеров. ${link("https://github.com/ParmesanY/Detour-Map/releases/latest", "Помочь карте")} · `
+    ? `По ${esc(name)} пока мало замеров. ${HELP_MAP} · `
     : "";
   $("map-note").innerHTML =
     `${why}${link(external.ioda.url, "IODA")} отслеживает доступность сети в регионе в целом. Отключения мобильного интернета видны не всегда.` +
@@ -327,7 +328,7 @@ function renderMap(map) {
       (o
         ? `За неделю OONI зафиксировала аномалии в <b>${pct(o.share)}</b> из ${num(o.measurements)} замеров по стране. `
         : "") +
-      link("https://github.com/ParmesanY/Detour-Map/releases/latest", "Скачать detour-probe");
+      HELP_MAP;
   }
 
   $("region-head").innerHTML = `<tr><th>Регион</th><th class="num">Замеры</th><th class="num">Блокировка</th><th>Основной способ</th></tr>`;

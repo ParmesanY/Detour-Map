@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:check": "node scripts/build-check.mjs",
+    "test:check": "node scripts/build-check.mjs && node --test ../site/test/check.test.mjs",
     "dev": "wrangler dev",
     "db:migrate:local": "wrangler d1 migrations apply detour-map --local",
     "seed:local": "node scripts/seed-demo.mjs && wrangler d1 execute detour-map --local --file .wrangler/demo-seed.sql",
@@ -14,6 +16,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.8.2",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vitest": "5.1.0",
     "wrangler": "4.162.0"

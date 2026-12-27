@@ -6,7 +6,15 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "spec/**", ".github/workflows/pages.yml"]
+    paths:
+      - "site/**"
+      - "spec/**"
+      - "collector/src/report.ts"
+      - "collector/src/targets.ts"
+      - "collector/src/verdicts.ts"
+      - "collector/scripts/build-check.mjs"
+      - "collector/package*.json"
+      - ".github/workflows/pages.yml"
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -28,6 +36,12 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: collector/package-lock.json
+      - name: Build and verify the local network check
+        run: |
+          npm ci --prefix collector
+          npm run test:check --prefix collector
       - name: Fetch other sources
         run: node site/tools/fetch-external.mjs
         env:

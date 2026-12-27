@@ -90,6 +90,26 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .cta:hover { background: var(--accent); color: var(--on-accent); text-decoration: none; }
+.check-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  border-radius: 4px;
+  padding: 8px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.check-link:hover { text-decoration: none; filter: brightness(1.09); }
+.check-link + .cta { margin-left: 0; }
+@media (max-width: 860px) { .top:has(.check-link) .tag { display: none; } }
+@media (max-width: 540px) {
+  .check-link { order: 1; width: 100%; }
+  .check-link + .cta { margin-left: auto; }
+}
 
 /* Layout */
 .layout {

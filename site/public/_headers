@@ -5,6 +5,10 @@
   Permissions-Policy: interest-cohort=(), geolocation=(), camera=(), microphone=()
   Cache-Control: no-cache
 
+/check/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://detour-map-collector.detour-map-collector.workers.dev https://www.youtube.com https://telegram.org https://discord.com https://web.whatsapp.com https://github.com https://chatgpt.com https://www.google.com https://www.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
 /regions.json
   ! Cache-Control
   Cache-Control: public, max-age=86400

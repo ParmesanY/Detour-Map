@@ -5,6 +5,10 @@
   "compatibility_date": "2026-08-01",
   // Request logs would hold client IPs: keep Workers Logs off.
   "observability": { "enabled": false },
+  "build": {
+    "command": "node scripts/build-check.mjs",
+    "watch_dir": ["src", "../site/check-model.js", "../spec/targets.json"]
+  },
   // The map site (site/public) is served from the same origin; /v1/* always reaches the Worker.
   "assets": {
     "directory": "../site/public",

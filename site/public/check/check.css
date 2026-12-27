@@ -1,0 +1,102 @@
+.check {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: clamp(24px, 5vw, 56px) 24px;
+  --success: #5dd4af;
+  --warn: #efb46f;
+}
+@media (prefers-color-scheme: light) {
+  .check { --success: #087452; --warn: #9c500b; }
+}
+
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(25px, 4vw, 34px); letter-spacing: -0.035em; line-height: 1.2; }
+h2 { font-size: 19px; line-height: 1.35; }
+h3 { font-size: 16px; }
+p, ol { color: var(--ink-2); line-height: 1.55; }
+.lead { margin: 8px 0 24px; font-size: 16px; }
+label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+label:has(:disabled), input:disabled { cursor: default; }
+summary { color: var(--accent); cursor: pointer; width: fit-content; }
+summary:hover { text-decoration: underline; }
+details, .help p, .map-note { margin: 12px 0 0; }
+.help { font-size: 13px; }
+button.primary, button.secondary {
+  flex: none;
+  padding: 10px 18px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  font: 600 14px/1.45 var(--sans);
+  color: var(--on-accent);
+  background: var(--accent);
+  cursor: pointer;
+}
+button.primary:enabled:hover { filter: brightness(1.09); }
+button.secondary { color: var(--accent); background: transparent; }
+button.secondary:enabled:hover { background: var(--accent-soft); }
+button:disabled { opacity: 0.55; cursor: default; }
+
+.quick { padding: 0; }
+.toolbar, .run-bar, .report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.toolbar { padding: 14px 20px; font-weight: 600; background: var(--panel-head); border-radius: 6px 6px 0 0; }
+#count { font-size: 13px; font-weight: 400; color: var(--ink-2); }
+#sites { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#sites label { padding: 14px 20px; border-top: 1px solid var(--line); }
+#sites label:nth-child(even) { border-left: 1px solid var(--line); }
+#sites label:has(:enabled):hover { background: var(--accent-soft); }
+#sites b { display: block; font-size: 15px; font-weight: 600; }
+#sites small { font: 12px var(--mono); color: var(--muted); }
+#sites input:not(:checked) + span { color: var(--muted); }
+.result { margin-left: auto; font: 12px var(--mono); text-align: right; color: var(--ink-2); }
+.result:not(:empty)::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.result[data-status="pending"] { color: var(--accent); }
+.result[data-status="response"] { color: var(--success); }
+.result:is([data-status="failed"], [data-status="timeout"]) { color: var(--warn); }
+.run-bar { border-top: 1px solid var(--line); padding: 18px 20px; gap: 20px; }
+.run-bar p { font-size: 13px; }
+#run { min-width: 178px; }
+#advice { margin: 0 20px 18px; }
+
+.report { padding: 20px; margin-top: 28px; overflow-wrap: anywhere; }
+.report-head p { margin-top: 4px; }
+ol { padding-left: 20px; margin-bottom: 0; }
+li + li { margin-top: 6px; }
+code, pre { font: 13px/1.5 var(--mono); color: var(--ink); }
+.commands { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; padding: 12px; background: var(--bg); margin: 8px 0; }
+#preview, #share { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+.results, pre { max-height: 310px; overflow: auto; margin: 10px 0 0; }
+.results th { position: sticky; top: 0; background: var(--panel-head); }
+pre { background: var(--bg); padding: 12px; }
+#share p, #share details { font-size: 13px; margin-top: 8px; }
+#share label { margin: 16px 0; align-items: flex-start; }
+#share input { margin-top: 2px; }
+
+@media (max-width: 740px) {
+  .check { padding-inline: 12px; }
+  .lead { font-size: 14px; margin-bottom: 16px; }
+  #sites { grid-template-columns: 1fr; }
+  #sites label { gap: 10px; padding: 9px 13px; }
+  #sites label:nth-child(even) { border-left: 0; }
+  .toolbar { padding: 12px 13px; gap: 6px; }
+  .run-bar, .report-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .run-bar p { order: -1; }
+  .run-bar, .report { padding: 14px 13px; }
+  #advice { margin: 0 13px 14px; }
+  .commands { grid-template-columns: 1fr; }
+  #send { width: 100%; }
+}
+@media (max-width: 380px) {
+  #sites small { font-size: 10px; }
+  .result, #count { font-size: 11px; }
+  .result:not(:empty)::before { display: none; }
+}

@@ -31,5 +31,6 @@ jobs:
           cache: npm
           cache-dependency-path: collector/package-lock.json
       - run: npm ci
+      - run: npm run test:check
       - run: npx tsc --noEmit
       - run: npx vitest run

@@ -8,3 +8,4 @@ TestResults/
 detour-probe-report*.json
 node_modules/
 .wrangler/
+/site/public/check/model.js

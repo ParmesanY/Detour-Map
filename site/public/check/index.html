@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://detour-map-collector.detour-map-collector.workers.dev https://www.youtube.com https://telegram.org https://discord.com https://web.whatsapp.com https://github.com https://chatgpt.com https://www.google.com https://www.twitch.tv; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Проверить мою сеть — Detour Map</title>
+  <meta name="description" content="Проверьте, какие сайты отвечают через ваше подключение. Разберите отчёт detour-probe прямо в браузере.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="check.css">
+  <script type="module" src="check.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="../"><img src="../favicon.svg" width="24" height="24" alt=""> Detour Map</a>
+    <a class="cta" id="back" href="../">← К карте</a>
+  </header>
+  <main class="check">
+    <h1>Проверить мою сеть</h1>
+    <p class="lead">Узнайте, какие сайты отвечают через ваше подключение. Устанавливать ничего не нужно.</p>
+    <noscript><p class="map-note">Для проверки нужен JavaScript. Включите его и перезагрузите страницу.</p></noscript>
+    <section class="panel quick" aria-label="Быстрая проверка">
+      <div class="toolbar">
+        <label><input id="all" type="checkbox" checked disabled> Все сайты</label>
+        <span class="mono" id="count" role="status">Загрузка…</span>
+      </div>
+      <div id="sites"></div>
+      <div class="run-bar">
+        <button id="run" class="primary" type="button" disabled>Начать проверку</button>
+        <p>Браузер обратится к выбранным сайтам без cookie. Они увидят ваш IP. Результаты останутся в этой вкладке.</p>
+      </div>
+      <p class="map-note" id="advice" role="status" hidden></p>
+    </section>
+    <details class="help">
+      <summary>Как читать результат</summary>
+      <p>Время в миллисекундах показывает, сколько браузер ждал ответа на HTTPS-запрос. Даже страница с ошибкой
+        может ответить. Браузер не видит код ответа и не проверяет работу видео или звонков.</p>
+      <p>Если за 8 секунд ответа нет, попробуйте ещё раз или сравните с другой сетью.
+        На результат влияют VPN, расширения, настройки браузера и сбои на самом сайте.</p>
+    </details>
+
+    <section class="panel report" aria-labelledby="report-title">
+      <div class="report-head">
+        <div>
+          <h2 id="report-title">Подробный отчёт</h2>
+          <p>Откройте JSON из <span class="mono">detour-probe</span>. Браузер разберёт его на устройстве.</p>
+        </div>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+        <button type="button" class="secondary" id="choose" disabled>Открыть файл</button>
+      </div>
+      <details class="help" id="how">
+        <summary>Как получить отчёт и помочь карте</summary>
+        <ol>
+          <li><a href="https://github.com/ParmesanY/Detour-Map/releases/latest" rel="noopener" target="_blank">Скачайте detour-probe</a>
+            для Windows или Linux и распакуйте архив.</li>
+          <li>Запустите команду в папке программы. Зонд проверит
+            <a href="https://github.com/ParmesanY/Detour-Map/blob/main/spec/targets.json" rel="noopener" target="_blank">сайты из списка</a>.
+            Даже при включённом VPN запросы могут пройти напрямую через провайдера.
+            <div class="commands"><span>Windows</span> <code>.\detour-probe.exe --net home</code>
+              <span>Linux</span> <code>./detour-probe --net home</code></div>
+            Для мобильной сети замените <code>home</code> на <code>mobile</code>.</li>
+          <li>Откройте здесь <code>detour-probe-report.json</code> из той же папки.
+            Посмотрите результат и решите, делиться ли замером.</li>
+        </ol>
+      </details>
+      <p id="file-error" class="map-note" role="alert" hidden></p>
+      <div id="preview" hidden>
+        <div class="report-head">
+          <strong id="report-info" role="status"></strong>
+          <button type="button" class="link" id="clear">Закрыть отчёт</button>
+        </div>
+        <p id="flags" class="map-note" hidden></p>
+        <details open>
+          <summary id="totals"></summary>
+          <div class="results">
+            <table class="data">
+              <thead><tr><th>Сервис</th><th>Результат замера</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+        </details>
+        <div id="share" hidden>
+          <h3>Поделиться с картой</h3>
+          <p>Сборщик Detour Map получит результаты зонда, версию клиента, тип сети, час замера и признаки VPN и обхода DPI.
+            По IP текущего соединения он определит провайдера и регион и создаст суточный псевдоним. IP не сохраняется.
+            Сырые данные хранятся 30 дней. На карте видна только сводная статистика.</p>
+          <details>
+            <summary>Что именно будет отправлено</summary>
+            <pre id="payload"></pre>
+          </details>
+          <label><input type="checkbox" id="consent" autocomplete="off">
+            Я в той же сети, без VPN и прокси, и согласен отправить этот замер.</label>
+          <button type="button" class="primary" id="send" disabled>Отправить на карту</button>
+        </div>
+        <p id="notice" class="map-note" role="status" hidden></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
