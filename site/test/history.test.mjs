@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, fetchJson } from "../data.js";
+import { compareHistory, selection, toggleProvider } from "../comparison.js";
 import { groupHistory, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -29,6 +30,15 @@ test("a stalled JSON body also times out after the headers arrive", async (t) =>
     json: () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
   }));
   await assert.rejects(fetchJson("data/external.json", 10), { name: "AbortError" });
+});
+
+test("rapid additions reuse pending history requests only for the same network and filters", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ days: [] }));
+  const query = (fields) => api("", "history", historyParams({ ...scope, ...fields }));
+  await Promise.all([query(), query(), query({ asn: 8359 }), query({ region: "MOW" })]);
+  assert.equal(request.mock.callCount(), 3);
+  await query();
+  assert.equal(request.mock.callCount(), 4);
 });
 
 test("parse numeric and AS-prefixed identifiers, rejecting invalid URL input", () => {
@@ -88,4 +98,53 @@ test("provider picker merges sources by ASN and keeps different networks of the 
   assert.equal(searchProviders(list, "AS 12389")[0][0], 12389);
   assert.equal(searchProviders(list, "МТС")[0][0], 8359);
   assert.equal(searchProviders(list, "abc").length, 0);
+});
+
+test("comparison links keep selection order, reject invalid ASNs and cap requests at four networks", () => {
+  const query = new URLSearchParams("asn=AS12389&asn=bad&asn=8359&asn=12389&asn=0&asn=8402&asn=31213&asn=1");
+  const picked = selection(query.getAll("asn"));
+  assert.deepEqual(picked, [12389, 8359, 8402, 31213]);
+  assert.equal(toggleProvider(picked, 42), picked);
+  const removed = toggleProvider(picked, 8359);
+  assert.deepEqual(removed, [12389, 8402, 31213]);
+  assert.deepEqual(toggleProvider(removed, 8359), [12389, 8402, 31213, 8359]);
+  assert.deepEqual(toggleProvider(removed, null), []);
+  assert.deepEqual(selection(["AS12389"]), [12389]);
+});
+
+test("one source per comparison with weighted totals, real zeroes, missing networks and non-overlapping dates", () => {
+  const dates = ["2026-12-24", "2026-12-25", "2026-12-26"];
+  const series = [
+    { asn: 12389, days: [{ day: dates[0], probes: 20, blocked: 0.1 }, { day: dates[1], probes: 5, blocked: 1 }],
+      ooni: [{ day: dates[0], measurements: 15, anomaly: 0, confirmed: 0 }, { day: dates[2], measurements: 5, anomaly: 3, confirmed: 1 }] },
+    { asn: 8359, days: [{ day: "2025-01-01", probes: 99, blocked: 1 }],
+      ooni: [{ day: dates[1], measurements: 6, anomaly: 5, confirmed: 1 }, { day: dates[2], measurements: 8, anomaly: 4, confirmed: 0 }] },
+  ];
+  const auto = compareHistory(series, dates, "auto");
+  assert.equal(auto.source, "ooni");
+  assert.equal(auto.both, true);
+  assert.equal(auto.common, 1);
+  assert.deepEqual(auto.sampled, dates);
+  assert.equal(auto.lines[0].share, 4 / 20);
+  assert.equal(auto.lines[0].points.get(dates[0]).share, 0);
+  assert.ok(!auto.lines[0].points.has(dates[1]));
+  const ours = compareHistory(series, dates, "detour");
+  assert.equal(ours.lines[0].share, 7 / 25);
+  assert.equal(ours.lines[1].share, null);
+  assert.equal(ours.lines[1].points.size, 0);
+  assert.equal(ours.common, 0);
+  const scoped = compareHistory(series.map((s) => ({ ...s, ooni: [] })), dates, "ooni");
+  assert.equal(scoped.source, "detour");
+  assert.equal(scoped.both, false);
+});
+
+test("when both sources cover the same networks, compare the longer series by default", () => {
+  const dates = ["2026-12-24", "2026-12-25"];
+  const series = [12389, 8359].map((asn) => ({
+    asn,
+    days: [{ day: dates[0], probes: 8, blocked: 0 }, { day: dates[1], probes: 0, blocked: 0 }],
+    ooni: dates.map((day) => ({ day, measurements: 7, confirmed: 1, anomaly: 2 })),
+  }));
+  assert.equal(compareHistory(series, dates).source, "ooni");
+  assert.equal(compareHistory(series, dates, "detour").common, 1);
 });

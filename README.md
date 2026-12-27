@@ -49,11 +49,14 @@ The comparison uses the same period and connection type for both shares. The ser
 30-day history follow the region, which stays in the URL even when data is sparse. A dash means there
 are too few measurements to publish. OONI and VPN protocol results are countrywide.
 
-**[History by ISP](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389).**
-Choose a provider in the table or search by name or network number (ASN) above the chart.
-One operator may run several networks. The `asn` parameter in the URL scopes only the history.
-The map and comparison table still cover all providers. The chart spans 30 days regardless of the map window.
-Expand the daily table to see percentages and sample counts. Gaps represent missing data.
+**[Compare ISPs over 30 days](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359).**
+Choose up to four networks in the table or search by name or network number (ASN) above the chart.
+Select a name in the legend to highlight its line or × to remove it. Each network has its own `asn` in the URL.
+The selection affects only the chart and its daily table.
+
+The chart spans 30 days regardless of the map window. Each percentage uses all available measurements for that network.
+Hover or tap to see daily values. Gaps and dashes represent missing data. When both sources are available,
+the Detour and OONI buttons switch all lines together.
 
 Detour's blocked share follows the region and connection type. OONI appears only with the whole country
 and all connection types selected. Its line includes anomalies and confirmed blocks for the chosen network

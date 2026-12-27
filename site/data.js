@@ -12,13 +12,17 @@ export async function fetchJson(url, timeout, cache = "default") {
 }
 
 const rows = { summary: "targets", map: "regions", isps: "isps", "transport-isps": "isps", history: "days" };
+const pending = new Map();
 
-export async function api(base, path, params) {
+export function api(base, path, params) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== ""));
-  try {
-    const data = await fetchJson(`${base}/v1/${path}?${q}`, 4500);
-    return Array.isArray(data?.[rows[path]]) ? data : null;
-  } catch {
-    return null;
+  const url = `${base}/v1/${path}?${q}`;
+  // A second selection can arrive before the first network's history finishes.
+  if (!pending.has(url)) {
+    pending.set(url, fetchJson(url, 4500)
+      .then((data) => Array.isArray(data?.[rows[path]]) ? data : null)
+      .catch(() => null)
+      .finally(() => pending.delete(url)));
   }
+  return pending.get(url);
 }

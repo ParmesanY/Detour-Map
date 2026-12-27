@@ -1,0 +1,56 @@
+import { parseAsn } from "./public/history.js";
+
+export const MAX_PROVIDERS = 4;
+
+export function selection(values) {
+  const asns = new Set();
+  for (const value of values) {
+    const asn = parseAsn(value);
+    if (asn) asns.add(asn);
+    if (asns.size === MAX_PROVIDERS) break;
+  }
+  return [...asns];
+}
+
+export function toggleProvider(selected, asn) {
+  if (!asn) return [];
+  if (selected.includes(asn)) return selected.filter((n) => n !== asn);
+  return selected.length === MAX_PROVIDERS ? selected : [...selected, asn];
+}
+
+function sourceLines(series, source, visible) {
+  const detour = source === "detour";
+  return series.map(({ asn, days, ooni }) => {
+    const points = new Map();
+    let total = 0;
+    let affected = 0;
+    for (const row of detour ? days : ooni) {
+      if (!visible.has(row?.day) || points.has(row.day)) continue;
+      const count = detour ? row.probes : row.measurements;
+      const part = detour ? row.blocked * count : row.anomaly + row.confirmed;
+      if (!Number.isSafeInteger(count) || count <= 0 || !Number.isFinite(part) || part < 0 || part > count) continue;
+      points.set(row.day, { share: part / count, count });
+      total += count;
+      affected += part;
+    }
+    return { asn, points, total, share: total ? affected / total : null };
+  });
+}
+
+// Use one method across all networks. Prefer wider coverage, then more days with data.
+export function compareHistory(series, dates, preferred = "auto") {
+  const visible = new Set(dates);
+  const detour = sourceLines(series, "detour", visible);
+  const ooni = sourceLines(series, "ooni", visible);
+  const networks = (lines) => lines.filter((line) => line.points.size).length;
+  const days = (lines) => lines.reduce((sum, line) => sum + line.points.size, 0);
+  const ours = networks(detour);
+  const theirs = networks(ooni);
+  const both = ours > 0 && theirs > 0;
+  const preferOoni = theirs > ours || (theirs === ours && days(ooni) > days(detour));
+  const source = both && preferred !== "auto" ? preferred : preferOoni ? "ooni" : "detour";
+  const lines = source === "ooni" ? ooni : detour;
+  const sampled = dates.filter((day) => lines.some((line) => line.points.has(day)));
+  const common = sampled.filter((day) => lines.every((line) => line.points.has(day))).length;
+  return { source, both, lines, sampled, common };
+}

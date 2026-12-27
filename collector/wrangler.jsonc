@@ -8,7 +8,7 @@
   "build": {
     "command": "node scripts/build-check.mjs",
     "watch_dir": [
-      "src", "../spec/targets.json", "../site/app.js", "../site/data.js", "../site/check-model.js",
+      "src", "../spec/targets.json", "../site/app.js", "../site/comparison.js", "../site/data.js", "../site/check-model.js",
       "../site/public/api.js", "../site/public/history.js", "../site/public/regions.json"
     ]
   },
