@@ -140,6 +140,29 @@ describe("aggregation and the read API", () => {
     expect((await api("/v1/summary")).targets).toContainEqual(expect.objectContaining({ target: "x", probes: 6, blocked: 0.5 }));
   });
 
+  it("isolates daily ISP history by network, region and connection, keeping zeroes and gaps", async () => {
+    await seed();
+    const earlier = new Date("2026-11-14T12:00Z");
+    for (let i = 6; i <= 8; i++) {
+      await ingest(env, makeReport(), origin(i), earlier);
+      await ingest(env, makeReport(), origin(i, { asn: 8359, asOrg: "MTS" }), NOW);
+      await ingest(env, makeReport({}, { net: "mobile" }), origin(i), NOW);
+      await ingest(env, makeReport(), origin(i, { region: "TA" }), NOW);
+    }
+    await runMaintenance(env.DB, earlier);
+    await runMaintenance(env.DB, NOW);
+    const path = "/v1/history?target=x&asn=12389&region=MOW&net=home";
+    const result = await api(path);
+    expect(result.asn).toBe(12389);
+    expect(result.days).toEqual([
+      expect.objectContaining({ day: "2026-11-14", probes: 3, blocked: 0 }),
+      expect.objectContaining({ day: "2026-11-16", probes: 3, blocked: 1, main: "sni" }),
+    ]);
+    expect((await api(path + "&days=1")).days).toHaveLength(1);
+    expect((await api("/v1/history?target=x&asn=8359&region=SPE")).days).toEqual([]);
+    expect((await api("/v1/history?target=x&asn=8359")).days).toEqual([expect.objectContaining({ blocked: 0, probes: 3 })]);
+  });
+
   it("whitelist reports are counted under _whitelist", async () => {
     const dead = { tcp: "timeout", tls: undefined, http: undefined };
     const wl = { cloudflare: dead, hetzner: dead, ovh: dead, vultr: dead, linode: dead, "telegram-dc2": dead, "telegram-dc4": dead, "cloudflare-dns": dead };
@@ -174,6 +197,7 @@ describe("aggregation and the read API", () => {
     await expect(api("/v1/map?target=nope")).rejects.toThrow("unknown target");
     await expect(api("/v1/map?target=x&days=500")).rejects.toThrow();
     await expect(api("/v1/isps?target=x&region=';--")).rejects.toThrow("bad region");
+    await expect(api("/v1/history?target=x&asn=1.5")).rejects.toThrow("bad asn");
     await expect(api("/v1/summary?region=TOOLONG")).rejects.toThrow("bad region");
   });
 });

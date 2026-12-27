@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { groupHistory, providerNames } from "../tools/ooni-history.mjs";
+import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
+
+const scope = { target: "youtube", region: null, net: "", asn: 12389 };
+const measurement = (day, asn, n, anomaly = 0, confirmed = 0) => ({
+  measurement_start_day: day, probe_asn: asn, measurement_count: n, anomaly_count: anomaly,
+  confirmed_count: confirmed, ok_count: n - anomaly - confirmed, failure_count: 0,
+});
+
+test("parse numeric and AS-prefixed identifiers, rejecting invalid URL input", () => {
+  for (const id of ["12389", "AS12389", 12389, "as 12389"]) assert.equal(parseAsn(id), 12389);
+  for (const id of [null, 0, "", "AS", "1.5", "1e2", -1, "123&net=mobile", 4294967296]) {
+    assert.equal(parseAsn(id), null);
+  }
+});
+
+test("select a 30-day history independently of the map window and check the API scope", () => {
+  const params = historyParams({ ...scope, days: "1", layer: "outages", region: "TA", net: "mobile" });
+  assert.deepEqual(params, { target: "youtube", region: "TA", net: "mobile", asn: 12389, days: 30 });
+  const result = { target: "youtube", region: "TA", asn: 12389, days: [] };
+  assert.ok(matchesHistory(result, params));
+  for (const mismatch of [{ asn: null }, { asn: 8359 }, { target: "x" }, { region: null }, { days: {} }]) {
+    assert.equal(matchesHistory({ ...result, ...mismatch }, params), false);
+  }
+});
+
+test("weekly, national and per-provider totals use separate windows and sample floors", () => {
+  const data = groupHistory([
+    measurement("2026-12-10", 12389, 8, 3, 1),
+    measurement("2026-12-20", "AS12389", 4, 2),
+    measurement("2026-12-20", 8359, 6, 1),
+    measurement("2026-12-21", 12389, 5),
+    measurement("2026-12-22", 0, 5, 1),
+  ], "2026-12-20");
+  assert.deepEqual([data.measurements, data.anomaly, data.confirmed], [20, 4, 0]);
+  assert.deepEqual(data.asns.map((s) => [s.asn, s.measurements]), [[12389, 9], [8359, 6]]);
+  assert.equal(data.days[1].measurements, 10);
+  assert.deepEqual(data.providers[12389], [
+    { day: "2026-12-10", measurements: 8, anomaly: 3, confirmed: 1 },
+    { day: "2026-12-21", measurements: 5, anomaly: 0, confirmed: 0 },
+  ]);
+  assert.equal(data.providers[0], undefined);
+});
+
+test("country data never fills an absent, regional or connection-specific provider series", () => {
+  const country = { days: [{ measurements: 110 }] };
+  const networks = { 12389: [{ measurements: 6 }, { measurements: 3 }] };
+  assert.deepEqual(ooniSeries(country, scope, networks), [{ measurements: 6 }]);
+  assert.deepEqual(ooniSeries(country, { ...scope, asn: null }, networks), country.days);
+  for (const filter of [{ asn: 8359 }, { region: "MOW" }, { net: "mobile" }, { asn: null, net: "home" }]) {
+    assert.deepEqual(ooniSeries(country, { ...scope, ...filter }, networks), []);
+  }
+  assert.deepEqual(ooniSeries(country, scope, null), []);
+});
+
+test("provider picker merges sources by ASN and keeps different networks of the same ISP", () => {
+  const names = providerNames("12389 ROSTELECOM-AS PJSC Rostelecom, RU\n8359 MTS MTS PJSC, RU\n31 TEST Ignore, GB", new Set([12389, 8359]));
+  assert.deepEqual(names, { 12389: "PJSC Rostelecom", 8359: "MTS PJSC" });
+  const list = providerList([{ asn: 42610, as_org: "PJSC Rostelecom" }],
+    { asns: [{ asn: 12389, measurements: 10 }], history_asns: [12389, 8359, 42610] }, names, 65505);
+  assert.equal(list.size, 4);
+  assert.equal(list.get(65505), "AS65505");
+  assert.equal(searchProviders(list, "ростел").length, 2);
+  assert.equal(searchProviders(list, "AS 12389")[0][0], 12389);
+  assert.equal(searchProviders(list, "МТС")[0][0], 8359);
+  assert.equal(searchProviders(list, "abc").length, 0);
+});

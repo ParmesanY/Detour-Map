@@ -32,5 +32,6 @@ jobs:
           cache-dependency-path: collector/package-lock.json
       - run: npm ci
       - run: npm run test:check
+      - run: node --test ../site/test/history.test.mjs
       - run: npx tsc --noEmit
       - run: npx vitest run

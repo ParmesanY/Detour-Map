@@ -49,6 +49,16 @@ The comparison uses the same period and connection type for both shares. The ser
 30-day history follow the region, which stays in the URL even when data is sparse. A dash means there
 are too few measurements to publish. OONI and VPN protocol results are countrywide.
 
+**[History by ISP](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389).**
+Choose a provider in the table or search by name or network number (ASN) above the chart.
+One operator may run several networks. The `asn` parameter in the URL scopes only the history.
+The map and comparison table still cover all providers. The chart spans 30 days regardless of the map window.
+Expand the daily table to see percentages and sample counts. Gaps represent missing data.
+
+Detour's blocked share follows the region and connection type. OONI appears only with the whole country
+and all connection types selected. Its line includes anomalies and confirmed blocks for the chosen network
+on days with at least five measurements. An anomaly alone cannot establish blocking.
+
 ## Quick start
 
 [**Check my network in the browser**](https://parmesany.github.io/Detour-Map/check/). Choose the sites and start
@@ -140,7 +150,8 @@ would, so reports made with one are refused.
 |---|---|
 | Code | [MIT](LICENSE) |
 | The map's aggregated data (`/v1/*`) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| OONI layer on the site ([OONI](https://ooni.org/) Web Connectivity, last 7 days) | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
+| [OONI](https://ooni.org/) Web Connectivity, 7-day summary and 30-day history | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
+| Network names | [RIPE NCC](https://ftp.ripe.net/ripe/asnames/) |
 | Connectivity outages by region ([IODA](https://ioda.inetintel.cc.gatech.edu/), Georgia Tech), the map's fallback layer | attributed; IODA publishes no data license, we show derived hours and link back |
 | RKN register status ([antifilter.download](https://antifilter.download/) export) | facts from a public register |
 | Event timeline ([spec/events.json](spec/events.json)) | each event links its source |
@@ -158,7 +169,7 @@ Everything is open and CORS-enabled.
 | `GET /v1/summary?days=1\|7\|30&net=home\|mobile[&region=MOW]` | Every target, nationwide or in the selected region |
 | `GET /v1/map?target=youtube` | One target by region |
 | `GET /v1/isps?target=youtube&region=MOW` | One target by ISP |
-| `GET /v1/history?target=youtube&asn=12389` | One target by day |
+| `GET /v1/history?target=youtube&days=30&asn=12389&region=MOW&net=home` | One target by day with optional ISP, region and connection filters |
 | `GET /v1/strategies?engine=winws\|byedpi[&asn=N][&target=ID]` | Strategies that work for an ISP (the asking connection's ISP by default) |
 | `POST /v1/report`, `POST /v1/strategies` | Reports from the probe and from tune |
 
@@ -186,10 +197,13 @@ npm run seed:local     # invented numbers, local database only
 npm run dev            # http://localhost:8787
 npm test               # vitest in workerd against a local D1
 npm run test:check     # build and test /check/ without live network probes
+node --test ../site/test/history.test.mjs  # ISP filters and OONI aggregation
 ```
 
 For static hosting, run `npm run build:check` in `collector` before publishing `site/public`.
 Wrangler and GitHub Pages do this automatically. The build reuses the collector's validator and classifier.
+To refresh external data, run `node site/tools/fetch-external.mjs` at the repository root.
+Publish `data/external.json` with the matching files under `data/history/`.
 
 Deploying your own instance: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (put the id into
 `wrangler.jsonc`), `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

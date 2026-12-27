@@ -103,10 +103,27 @@
           </table>
         </section>
 
-        <section class="panel" aria-labelledby="history-title">
-          <h2 id="history-title" class="panel-title">История, 30 дней <span class="hint" id="history-sub"></span></h2>
-          <div id="history-legend" class="chart-legend" hidden><span><i></i>наши замеры: доля с блокировкой</span><span><i class="line"></i>OONI: доля аномалий</span></div>
-          <svg id="history" class="history" role="img" aria-labelledby="history-title"></svg>
+        <section class="panel" id="provider-history" aria-labelledby="history-title">
+          <h2 id="history-title" class="panel-title">История за 30 дней <span class="hint" id="history-sub"></span></h2>
+          <div class="history-filter">
+            <details id="isp-picker">
+              <summary id="history-provider" aria-label="Выбрать провайдера для истории">Все провайдеры</summary>
+              <input id="isp-search" type="search" autocomplete="off" placeholder="Название или AS12389" aria-label="Поиск по названию или номеру сети" aria-controls="isp-options">
+              <div id="isp-options"></div>
+            </details>
+            <button type="button" class="link" id="isp-clear" hidden>Все сети ×</button>
+          </div>
+          <p class="map-note" id="history-error" hidden role="alert">Не удалось обновить историю. <button class="link" id="history-retry">Повторить</button></p>
+          <div id="history-legend" class="chart-legend" role="status"></div>
+          <svg id="history" class="history" role="img" aria-labelledby="history-title history-provider" aria-describedby="history-legend"></svg>
+          <p class="history-note" id="history-note"></p>
+          <details class="table-view" id="history-table">
+            <summary>Замеры по дням</summary>
+            <table class="data">
+              <thead><tr><th>Дата, UTC</th><th id="detour-heading">Detour</th><th>OONI · аномалии и блокировки</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </details>
         </section>
       </div>
 

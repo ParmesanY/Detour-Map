@@ -49,6 +49,16 @@ flowchart LR
 провайдеры и история за 30 дней покажут данные региона. Выбор сохраняется в ссылке даже при нехватке
 замеров. Прочерк означает, что данных недостаточно. Данные OONI и статистика протоколов VPN относятся ко всей стране.
 
+**[История по провайдеру](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389).**
+Нажмите на провайдера в таблице или откройте «Все провайдеры» над графиком и введите название или номер сети (ASN).
+У одного оператора бывает несколько сетей. Параметр `asn` в ссылке сохраняет выбор для истории. Карта и таблица
+по-прежнему показывают все сети. График охватывает 30 дней независимо от периода карты. В таблице по дням
+видны доли и объёмы выборок. Пропущенные дни не считаются нулями.
+
+Доля блокировок Detour учитывает регион и тип подключения. Линия OONI доступна при выборе всей страны
+и любого подключения. Она показывает долю аномалий и подтверждённых блокировок в сети провайдера
+за дни с пятью и более замерами. Сама по себе аномалия не доказывает блокировку.
+
 ## Быстрый старт
 
 [**Проверить мою сеть в браузере**](https://parmesany.github.io/Detour-Map/check/). Выберите сайты и запустите
@@ -140,7 +150,8 @@ trace: DPI by site name (SNI)
 |---|---|
 | Код | [MIT](LICENSE) |
 | Агрегаты карты (`/v1/*`) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| Слой OONI на сайте ([OONI](https://ooni.org/) Web Connectivity, 7 дней) | [CC BY-NC-SA 4.0](https://github.com/ooni/license), отдельно и с указанием источника |
+| Слой [OONI](https://ooni.org/) Web Connectivity, сводка за 7 дней и история за 30 | [CC BY-NC-SA 4.0](https://github.com/ooni/license), отдельно и с указанием источника |
+| Названия сетей | [RIPE NCC](https://ftp.ripe.net/ripe/asnames/) |
 | Сбои связи по регионам ([IODA](https://ioda.inetintel.cc.gatech.edu/), Georgia Tech) — запасной слой карты | с указанием источника; лицензию на данные IODA не публикует, показываем посчитанные часы и ссылку |
 | Есть ли в реестре РКН (выгрузка [antifilter.download](https://antifilter.download/)) | факты из публичного реестра |
 | Лента событий ([spec/events.json](spec/events.json)) | у каждого события ссылка на источник |
@@ -158,7 +169,7 @@ trace: DPI by site name (SNI)
 | `GET /v1/summary?days=1\|7\|30&net=home\|mobile[&region=MOW]` | Все цели по стране или в выбранном регионе |
 | `GET /v1/map?target=youtube` | Одна цель по регионам |
 | `GET /v1/isps?target=youtube&region=MOW` | Одна цель по провайдерам |
-| `GET /v1/history?target=youtube&asn=12389` | Одна цель по дням |
+| `GET /v1/history?target=youtube&days=30&asn=12389&region=MOW&net=home` | Одна цель по дням. Провайдер, регион и тип сети необязательны |
 | `GET /v1/strategies?engine=winws\|byedpi[&asn=N][&target=ID]` | Стратегии, работающие у провайдера (по умолчанию — у провайдера запроса) |
 | `POST /v1/report`, `POST /v1/strategies` | Отчёты зонда и tune |
 
@@ -186,10 +197,13 @@ npm run seed:local     # выдуманные числа, только лока�
 npm run dev            # http://localhost:8787
 npm test               # vitest в workerd на локальной D1
 npm run test:check     # сборка и проверка страницы /check/ без сетевых замеров
+node --test ../site/test/history.test.mjs  # фильтры истории и сводки OONI
 ```
 
 Для статического хостинга выполните `npm run build:check` из `collector` перед публикацией `site/public`.
 Wrangler и GitHub Pages делают это автоматически. Сборка использует валидатор и классификатор сборщика.
+Для обновления внешних данных выполните `node site/tools/fetch-external.mjs` из корня проекта.
+Публикуйте `data/external.json` вместе с файлами `data/history/` из той же сборки.
 
 Свой экземпляр: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (id — в `wrangler.jsonc`),
 `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

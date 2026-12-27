@@ -38,10 +38,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: collector/package-lock.json
-      - name: Build and verify the local network check
+      - name: Build and verify the map and network check
         run: |
           npm ci --prefix collector
           npm run test:check --prefix collector
+          node --test site/test/history.test.mjs
       - name: Fetch other sources
         run: node site/tools/fetch-external.mjs
         env:

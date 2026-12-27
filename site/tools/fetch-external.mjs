@@ -1,5 +1,5 @@
 // Builds site/public/data/external.json: what other open sources say about each target.
-//   - OONI: Web Connectivity measurements from Russia for the target's domain, last 7 days, by ISP (ASN).
+//   - OONI: Web Connectivity by ISP (ASN), 7-day summary and 30-day history under data/history/.
 //     OONI data is CC BY-NC-SA 4.0 (https://github.com/ooni/license), shown as a separate, attributed layer.
 //   - The RKN register as exported by antifilter.download (domains.lst), and antifilter's community list of
 //     domains that need a bypass without being in the register (or are geo-blocked by the service itself).
@@ -9,6 +9,8 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { groupHistory, providerNames } from "./ooni-history.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "site", "public", "data", "external.json");
@@ -26,48 +28,23 @@ const HISTORY_DAYS = 30;
 const historySince = new Date(until.getTime() - (HISTORY_DAYS - 1) * 86400_000);
 
 async function get(url, timeoutMs = 60_000) {
-  const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const request = () => fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs) });
+  let res = await request();
+  if (res.status === 429) {
+    const retry = res.headers.get("Retry-After");
+    const ms = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    await res.body?.cancel();
+    await delay(Number.isFinite(ms) ? Math.max(ms, 1500) : 60_000);
+    res = await request();
+  }
+  if (!res.ok) throw Object.assign(new Error(`${url}: HTTP ${res.status}`), { status: res.status });
   return res;
 }
 
 // ---- OONI ----
 
+// A single request supplies both the rolling week and the daily series for every provider.
 async function ooniFor(domain) {
-  const q = new URLSearchParams({
-    probe_cc: "RU",
-    test_name: "web_connectivity",
-    domain,
-    since: day(since),
-    until: day(until),
-    axis_x: "probe_asn",
-  });
-  const body = await (await get(`https://api.ooni.io/api/v1/aggregation?${q}`)).json();
-  const rows = body.result ?? [];
-  const sum = (k) => rows.reduce((a, r) => a + (r[k] ?? 0), 0);
-  return {
-    domain,
-    measurements: sum("measurement_count"),
-    anomaly: sum("anomaly_count"),
-    confirmed: sum("confirmed_count"),
-    failure: sum("failure_count"),
-    ok: sum("ok_count"),
-    asns: rows
-      .filter((r) => r.measurement_count > 0)
-      .sort((a, b) => b.measurement_count - a.measurement_count)
-      .slice(0, 8)
-      .map((r) => ({
-        asn: Number(String(r.probe_asn).replace(/^AS/i, "")),
-        measurements: r.measurement_count,
-        anomaly: r.anomaly_count,
-        confirmed: r.confirmed_count,
-        ok: r.ok_count,
-      })),
-  };
-}
-
-/** The whole country, by day, for the last HISTORY_DAYS: the second series on the site's history chart. */
-async function ooniDaily(domain) {
   const q = new URLSearchParams({
     probe_cc: "RU",
     test_name: "web_connectivity",
@@ -75,35 +52,23 @@ async function ooniDaily(domain) {
     since: day(historySince),
     until: day(until),
     axis_x: "measurement_start_day",
+    axis_y: "probe_asn",
     time_grain: "day",
   });
+  await delay(1500);
   const body = await (await get(`https://api.ooni.io/api/v1/aggregation?${q}`)).json();
-  return (body.result ?? [])
-    .filter((r) => r.measurement_count > 0)
-    .map((r) => ({
-      day: String(r.measurement_start_day).slice(0, 10),
-      measurements: r.measurement_count,
-      anomaly: r.anomaly_count,
-      confirmed: r.confirmed_count,
-      ok: r.ok_count,
-    }));
+  return { domain, ...groupHistory(body.result ?? [], day(since)) };
 }
 
-/** ISP names for ASNs from RIPEstat ("ROSTELECOM-AS PJSC Rostelecom" → "PJSC Rostelecom"). Missing names stay missing. */
 async function asnNames(asns) {
-  const names = {};
-  for (const asn of [...new Set(asns)].sort((a, b) => a - b)) {
-    try {
-      const body = await (await get(`https://stat.ripe.net/data/as-overview/data.json?resource=AS${asn}`, 20_000)).json();
-      const holder = String(body?.data?.holder ?? "").trim();
-      if (!holder) continue;
-      const parts = holder.split(/\s+/);
-      names[asn] = parts.length > 1 && /^[A-Z0-9-]+$/.test(parts[0]) ? parts.slice(1).join(" ") : holder;
-    } catch {
-      // a name is a nicety
-    }
+  if (!asns.length) return {};
+  try {
+    const text = await (await get("https://ftp.ripe.net/ripe/asnames/asn.txt")).text();
+    return providerNames(text, new Set(asns));
+  } catch (e) {
+    console.warn("RIPE names unavailable", e.message);
+    return {};
   }
-  return names;
 }
 
 async function ooni() {
@@ -113,18 +78,28 @@ async function ooni() {
       // OONI's test lists mostly use the bare domain; try what we probe first, then the other form.
       const bare = t.host.replace(/^www\./, "");
       let r = await ooniFor(t.host);
-      if (r.measurements === 0 && bare !== t.host) r = await ooniFor(bare);
-      if (r.measurements === 0 && bare === t.host) {
-        const www = await ooniFor(`www.${bare}`);
-        if (www.measurements > 0) r = www;
+      if (r.measurements === 0) {
+        const other = await ooniFor(bare === t.host ? `www.${bare}` : bare);
+        if (other.measurements || other.days.length > r.days.length) r = other;
       }
-      if (r.measurements > 0) r.days = await ooniDaily(r.domain);
-      result.targets[t.id] = r;
+      const { providers, ...summary } = r;
+      const history_asns = Object.keys(providers).map(Number);
+      if (history_asns.length) {
+        // Keep the map light. The browser only requests this file after a provider is selected.
+        const dir = join(dirname(out), "history");
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, `${t.id}.json`), JSON.stringify(providers));
+      }
+      result.targets[t.id] = { ...summary, history_asns };
     } catch (e) {
+      console.warn("OONI unavailable", t.id, e.message);
       result.targets[t.id] = { error: String(e.message ?? e) };
+      if (e.status === 429) break;
     }
   }
-  result.asn_names = await asnNames(Object.values(result.targets).flatMap((t) => (t.asns ?? []).map((a) => a.asn)));
+  result.asn_names = await asnNames(Object.values(result.targets).flatMap((t) => [
+    ...(t.asns ?? []).map((a) => a.asn), ...(t.history_asns ?? []),
+  ]));
   return result;
 }
 

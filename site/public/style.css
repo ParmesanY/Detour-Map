@@ -250,8 +250,10 @@ button:focus-visible, select:focus-visible, .target-list li:focus-visible, summa
 .region-stats > span:first-child b { color: var(--accent); }
 .link { background: none; border: 0; color: var(--accent); cursor: pointer; font: 12px var(--mono); padding: 0; text-align: left; }
 .link:hover { text-decoration: underline; }
-#region-rows .link { font: inherit; }
-#region-rows tr:has([aria-pressed=true]) { background: var(--accent-soft); }
+#region-rows .link, #isp-rows .link { font: inherit; }
+#isp-rows .link { display: block; width: 100%; overflow-wrap: anywhere; }
+#isp-rows .link:hover .asn { color: var(--accent); }
+:is(#region-rows, #isp-rows) tr:has([aria-pressed=true]) { background: var(--accent-soft); }
 main[aria-busy=true] :is(.region-stats, .target-list, .grid2) { opacity: 0.55; }
 main:has(#load-error:not([hidden])) .targets, #load-error:not([hidden]) ~ :not(.foot) { display: none; }
 
@@ -272,15 +274,56 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 .method { font: 12px var(--mono); color: var(--ink-2); white-space: nowrap; }
 
 /* History */
+#provider-history { scroll-margin-top: 12px; }
+#provider-history[aria-busy=true] :is(#history, #history-legend, #history-table, #history-note) { visibility: hidden; }
+#history-sub { display: block; margin: 3px 0 0; }
+.history-filter { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+#isp-picker { flex: 1; min-width: 0; background: var(--panel-head); border: 1px solid var(--line); border-radius: 4px; }
+#history-provider { font-weight: 500; cursor: pointer; padding: 8px 10px; overflow-wrap: anywhere; }
+#history-provider::marker { color: var(--accent); }
+#isp-clear { flex: none; min-height: 38px; }
+#isp-search {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 0 8px 6px;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+}
+#isp-options { max-height: 216px; overflow-y: auto; }
+#isp-options button, #isp-options p { display: block; padding: 9px 10px; font-size: 13px; }
+#isp-options button {
+  text-align: left;
+  width: 100%;
+  font-family: inherit;
+  cursor: pointer;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#isp-options button:focus-visible { outline-offset: -2px; }
+#isp-options button:hover, #isp-options button[aria-pressed=true] { color: var(--ink); background: var(--accent-soft); }
+#history-legend { flex-direction: column; gap: 5px; margin: 0; color: var(--ink-2); }
+#history-legend b { color: var(--ink); }
+.history-note { margin: 6px 0; color: var(--muted); font-size: 12px; }
+#history-table[open] { max-height: 325px; }
+#history-table summary { margin-bottom: 8px; }
+#history-table th { position: sticky; top: 0; background: var(--panel); }
+#history-rows td { font-variant-numeric: tabular-nums; }
 .history { display: block; width: 100%; height: 180px; }
 .history .gridline { stroke: var(--grid); stroke-width: 1; }
 .history .baseline { stroke: var(--line); stroke-width: 1; }
-.history .tick { fill: var(--muted); font: 10px var(--mono); }
+.history .tick { fill: var(--muted); font: 12px var(--mono); }
 .history .bar { fill: var(--accent); }
+.history .bar.zero { stroke: var(--accent); stroke-width: 2; }
 .history .bar, .history .ooni-line, .history .ooni-dot { pointer-events: none; }
 .history .hit { fill: transparent; }
 .history .hit:hover + .bar, .history .bar.hover { fill: var(--c3); }
-.history .empty { fill: var(--muted); font: 12px var(--sans); }
 
 /* Methods */
 .method-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; margin: 0; }
@@ -325,6 +368,9 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
   .seg button { padding: 9px 2px; }
   .map-tools .seg button { min-height: 34px; }
   .controls, .targets { padding: 10px 12px; }
+  #isp-search { font-size: 16px; }
+  #isp-options button { min-height: 42px; }
+  #isp-rows .link { min-height: 36px; }
   .target-list li { padding-block: 9px; }
   .target-list { max-height: 260px; }
   .region-bar { gap: 8px; padding-block: 9px; margin-block: 8px; }
