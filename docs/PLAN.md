@@ -91,7 +91,7 @@ D1 free tier: 5 ГБ, 5 млн чтений/сутки, 100 тыс. записе
 - `GET /v1/summary?days=1[&region=MOW]` — все цели по стране или региону. Ответ включает код региона или `null` для всей страны.
 - `GET /v1/map?target=youtube&days=1` — регион → доля блокировок, доли способов, основной способ.
 - `GET /v1/isps?target=…&days=1[&region=MOW]` — разбивка по провайдерам.
-- `GET /v1/history?target=…&days=30[&asn=…][&region=…]` — ряд по дням.
+- `GET /v1/history?target=…&days=90[&asn=…][&region=…]` — ряд за 1–90 дней, по умолчанию 30.
 - Общие параметры: `country` (по умолчанию `RU`), `net=home|mobile`. Ответы кэшируются на краю на `CACHE_SECONDS` (120 с).
 
 ## Риски

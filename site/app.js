@@ -4,7 +4,7 @@ import geo from "./public/regions.json";
 import { API_BASE, ON_PAGES } from "./public/api.js";
 import { api, fetchJson } from "./data.js";
 import { MAX_PROVIDERS, compareHistory, historyWindow, selection, toggleProvider } from "./comparison.js";
-import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
+import { HISTORY_DAYS, historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
 
 const PAGES = "https://parmesany.github.io/Detour-Map/";
 
@@ -594,7 +594,7 @@ let historyFile;
 async function loadNetworks(target, asns) {
   if (historyFile?.target !== target) {
     const url = new URL(`history/${encodeURIComponent(target)}.json`, externalUrl);
-    historyFile = { target, request: fetchJson(url, 10000).catch(() => null) };
+    historyFile = { target, request: fetchJson(url, 10000, "no-cache").catch(() => null) };
   }
   const file = historyFile;
   const data = await file.request;
@@ -736,6 +736,7 @@ function showHistory(svg, days, sampled, byDay, lines) {
     svg.replaceChildren();
     return;
   }
+  if (sampled.includes(new Date().toISOString().slice(0, 10))) $("history-note").textContent += " За сегодня данные неполные.";
   redrawHistory = () => drawHistory(svg, days, byDay, lines);
   redrawHistory();
 }
@@ -749,6 +750,9 @@ function drawHistory(svg, days, byDay, lines) {
   const iw = W - m.l - m.r;
   const ih = H - m.t - m.b;
   const step = iw / days.length;
+  // Dense series still plot every daily value. Space out markers but keep isolated days visible.
+  const markerStep = step < 7 ? Math.ceil(32 / step) : 1;
+  svg.classList.toggle("dense", markerStep > 1);
   const center = (i) => m.l + (i + 0.5) * step;
   const bw = Math.min(48, Math.max(2, step - 2));
   const y = (v) => m.t + ih * (1 - v);
@@ -795,8 +799,10 @@ function drawHistory(svg, days, byDay, lines) {
       const cx = center(i).toFixed(2);
       const cy = y(comparing ? row.share : ooniShare(row)).toFixed(2);
       path += `${open ? "L" : "M"}${cx},${cy} `;
+      if (!open || i % markerStep === 0 || !points.has(days[i + 1])) {
+        dots.push(comparing ? pointShape(index, cx, cy) : `<circle class="ooni-dot" cx="${cx}" cy="${cy}" r="3"/>`);
+      }
       open = true;
-      dots.push(comparing ? pointShape(index, cx, cy) : `<circle class="ooni-dot" cx="${cx}" cy="${cy}" r="3"/>`);
     });
     if (!path) return;
     if (comparing) out += `<g class="trace tone-${index}" data-asn="${asn}"><path class="trace-line" d="${path}"/>${dots.join("")}</g>`;
@@ -818,7 +824,11 @@ function drawHistory(svg, days, byDay, lines) {
     const source = comparing ? (chartSource === "ooni" ? " · OONI" : " · Detour") : "";
     const show = (event) => showTip(`<b>${fmtDate(day)}${source}</b>${rows}`, event);
     hit.addEventListener("pointermove", show);
-    hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerdown", (e) => {
+      // Allow a finger to move across several narrow days in one gesture.
+      if (hit.hasPointerCapture(e.pointerId)) hit.releasePointerCapture(e.pointerId);
+      show(e);
+    });
     hit.addEventListener("pointerleave", (e) => {
       if (e.pointerType !== "touch") hideTip();
     });
@@ -1060,7 +1070,7 @@ async function refresh() {
       sameMap ? shown.map : get("map", { target, ...filters }),
       sameDetails ? shown.isps : get("isps", { target, region, ...filters }),
       sameFilters ? shown.vpn : get("transport-isps", filters),
-      days === "30" ? null : sameScope ? shown.monthly : get("isps", { target, region, net, days: 30 }),
+      sameScope ? shown.historyIsps : get("isps", { target, region, net, days: HISTORY_DAYS }),
       ...historyFilters.map((filter) => {
         const cached = sameScope && shown.histories.get(filter.asn);
         return cached || get("history", filter);
@@ -1086,9 +1096,9 @@ async function refresh() {
     }
 
     function display(preview) {
-      const [country, local, map, isps, vpn, monthly, ...responses] = live ?? [];
+      const [country, local, map, isps, vpn, historyIsps, ...responses] = live ?? [];
       const unavailable = live?.every((result) => !result);
-      const partial = !country || !map || !isps || !vpn || (region && !local) || (days !== "30" && !monthly);
+      const partial = !country || !map || !isps || !vpn || (region && !local) || !historyIsps;
       if (!sameList) renderTargets(local ?? country ?? { targets: [] });
       selectTarget();
       if (!sameMap) regionData = new Map((map?.regions ?? []).map((r) => [r.region, r]));
@@ -1099,7 +1109,7 @@ async function refresh() {
         $("isps-sub").textContent = scope;
         $("history-sub").textContent = scope + (net === "home" ? " · домашнее" : net === "mobile" ? " · мобильное" : "");
         renderIsps(isps ?? { isps: [] });
-        if (!sameScope || days === "30") providers = providerList((monthly ?? isps)?.isps ?? [], ooni, external?.ooni?.asn_names);
+        if (!sameScope) providers = providerList((historyIsps ?? isps)?.isps ?? [], ooni, external?.ooni?.asn_names);
       }
       const histories = new Map();
       for (const [index, response] of responses.entries()) {
@@ -1113,7 +1123,7 @@ async function refresh() {
       applyMeters();
       syncControls();
       if (preview) return;
-      shown = { ...state, interval, country, local, map, isps, histories, vpn, monthly: days === "30" ? isps : monthly,
+      shown = { ...state, interval, country, local, map, isps, histories, vpn, historyIsps,
         offline: unavailable, historyError };
       warn(!external && unavailable ? "Не удалось загрузить данные карты."
         : !external ? "Другие источники временно недоступны."

@@ -45,8 +45,8 @@ jobs:
           npm ci --prefix collector
           npm run test:check --prefix collector
           node --test site/test/history.test.mjs
-      - name: Reuse today's complete data for interface changes
-        if: github.event_name == 'push'
+      - name: Restore verified history for the rolling 90-day window
+        if: github.event_name != 'workflow_dispatch'
         id: snapshot
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,16 +58,21 @@ jobs:
             dir="$RUNNER_TEMP/map-$run"
             gh run download "$run" -n github-pages -D "$dir" || continue
             tar -xf "$dir/artifact.tar" -C "$dir" ./data || continue
-            node site/tools/check-data.mjs "$dir/data" "$today" || continue
-            cp -R "$dir/data/." site/public/data/
-            echo "Reused data from run $run"
-            echo "reused=true" >> "$GITHUB_OUTPUT"
+            node site/tools/check-data.mjs "$dir/data" || continue
+            if [[ "$GITHUB_EVENT_NAME" == push && "$(jq -r '.ooni.until' "$dir/data/external.json")" == "$today" ]]; then
+              cp -R "$dir/data/." site/public/data/
+              echo "Reused data from run $run"
+              echo "reused=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "previous=$dir/data" >> "$GITHUB_OUTPUT"
+            fi
             break
-          done < <(gh run list --workflow pages.yml --branch main --status success --limit 5 --created ">=$today" --json databaseId,headSha --jq '.[] | [.databaseId,.headSha] | @tsv')
+          done < <(gh run list --workflow pages.yml --branch main --status success --limit 5 --created ">=$(date -u -d '3 days ago' +%F)" --json databaseId,headSha --jq '.[] | [.databaseId,.headSha] | @tsv')
       - name: Fetch other sources
         if: steps.snapshot.outputs.reused != 'true'
         run: node site/tools/fetch-external.mjs
         env:
+          OONI_SNAPSHOT: ${{ steps.snapshot.outputs.previous }}
           # Optional: Cloudflare Radar is skipped without it (an API token with Account → Radar → Read).
           CLOUDFLARE_RADAR_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_TOKEN }}
       - name: Check provider data before replacing the live map
@@ -76,6 +81,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/public
+          retention-days: 3
 
   deploy:
     needs: build

@@ -1,21 +1,19 @@
-import { historyParams, parseAsn } from "./public/history.js";
+import { HISTORY_DAYS, parseAsn } from "./public/history.js";
 
 export const MAX_PROVIDERS = 4;
 
 // Both sources have the same rolling UTC window. A preset moves with today, an explicit date stays fixed.
-export function historyWindow(filters, now = Date.now()) {
-  const { period, from, to } = filters;
-  const { days } = historyParams(filters);
-  const dates = Array.from({ length: days }, (_, i) =>
-    new Date(now - (days - 1 - i) * 86400_000).toISOString().slice(0, 10));
+export function historyWindow({ period, from, to }, now = Date.now()) {
+  const dates = Array.from({ length: HISTORY_DAYS }, (_, i) =>
+    new Date(now - (HISTORY_DAYS - 1 - i) * 86400_000).toISOString().slice(0, 10));
   const min = dates[0];
-  const max = dates[days - 1];
+  const max = dates[HISTORY_DAYS - 1];
   const start = dates.indexOf(from);
   const end = dates.indexOf(to);
   if (period === "custom" && start >= 0 && end >= start) {
     return { period, min, max, dates: dates.slice(start, end + 1) };
   }
-  const preset = ["7", "14", "30"].includes(period) ? period : "30";
+  const preset = ["7", "14", "30", "90"].includes(period) ? period : "30";
   return { period: preset, min, max, dates: dates.slice(-Number(preset)) };
 }
 

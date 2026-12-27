@@ -1,3 +1,5 @@
+export const HISTORY_DAYS = 90;
+
 export function parseAsn(value) {
   const match = /^(?:AS\s*)?([1-9]\d{0,9})$/i.exec(String(value).trim());
   return match && Number(match[1]) <= 4294967295 ? Number(match[1]) : null;
@@ -5,7 +7,7 @@ export function parseAsn(value) {
 
 // Keep filters specific to the chart separate from the comparison table and map.
 export function historyParams({ target, region, net, asn }) {
-  return { target, region, net, asn, days: 30 };
+  return { target, region, net, asn, days: HISTORY_DAYS };
 }
 
 export function matchesHistory(data, { target, region, asn }) {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { api, fetchJson } from "../data.js";
 import { compareHistory, historyWindow, selection, toggleProvider } from "../comparison.js";
-import { groupHistory, providerNames } from "../tools/ooni-history.mjs";
+import { groupHistory, ooniDates, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
 const scope = { target: "youtube", region: null, net: "", asn: 12389 };
@@ -15,7 +15,7 @@ test("the API distinguishes an empty series from unavailable or malformed data",
   const query = () => api("", "history", historyParams(scope));
   const request = t.mock.method(globalThis, "fetch", async () => Response.json({ days: [] }));
   assert.deepEqual(await query(), { days: [] });
-  assert.equal(request.mock.calls[0].arguments[0], "/v1/history?target=youtube&asn=12389&days=30");
+  assert.equal(request.mock.calls[0].arguments[0], "/v1/history?target=youtube&asn=12389&days=90");
   for (const response of [new Response("", { status: 503 }), new Response("bad json"), Response.json({ days: {} })]) {
     request.mock.mockImplementation(async () => response);
     assert.equal(await query(), null);
@@ -48,9 +48,9 @@ test("parse numeric and AS-prefixed identifiers, rejecting invalid URL input", (
   }
 });
 
-test("fetch the same 30-day history for every map and chart period and check the API scope", () => {
+test("fetch the same 90-day history for every map and chart period and check the API scope", () => {
   const params = historyParams({ ...scope, days: "1", period: "7", layer: "outages", region: "TA", net: "mobile" });
-  assert.deepEqual(params, { target: "youtube", region: "TA", net: "mobile", asn: 12389, days: 30 });
+  assert.deepEqual(params, { target: "youtube", region: "TA", net: "mobile", asn: 12389, days: 90 });
   const result = { target: "youtube", region: "TA", asn: 12389, days: [] };
   assert.ok(matchesHistory(result, params));
   for (const mismatch of [{ asn: null }, { asn: 8359 }, { target: "x" }, { region: null }, { days: {} }]) {
@@ -60,13 +60,13 @@ test("fetch the same 30-day history for every map and chart period and check the
 
 test("chart presets include the current UTC day independently of local dates and the map", () => {
   const now = Date.parse("2027-01-03T01:45:00+03:00");
-  for (const [period, first] of [["7", "2026-12-27"], ["14", "2026-12-20"], ["30", "2026-12-04"]]) {
+  for (const [period, first] of [["7", "2026-12-27"], ["14", "2026-12-20"], ["30", "2026-12-04"], ["90", "2026-10-05"]]) {
     const window = historyWindow({ days: "1", period }, now);
     assert.equal(window.period, period);
     assert.equal(window.dates.length, Number(period));
     assert.equal(window.dates[0], first);
     assert.equal(window.dates.at(-1), "2027-01-02");
-    assert.equal(window.min, "2026-12-04");
+    assert.equal(window.min, "2026-10-05");
     assert.equal(window.max, "2027-01-02");
   }
 });
@@ -77,12 +77,14 @@ test("custom periods include both endpoints and fall back safely for expired or 
   assert.deepEqual(range("2024-02-28", "2024-03-01").dates, ["2024-02-28", "2024-02-29", "2024-03-01"]);
   assert.deepEqual(range("2024-02-01", "2024-02-01").dates, ["2024-02-01"]);
   assert.equal(range("2024-02-01", "2024-03-01").period, "custom");
+  assert.deepEqual(range("2023-12-03", "2024-03-01").dates, historyWindow({ period: "90" }, now).dates);
   const month = historyWindow({}, now);
-  for (const [from, to] of [["2024-02-02", "2024-02-01"], ["2024-01-31", "2024-02-09"],
+  assert.equal(month.dates.length, 30);
+  for (const [from, to] of [["2024-02-02", "2024-02-01"], ["2023-12-02", "2024-02-09"],
     ["2024-02-01", "2024-03-02"], ["2024-02-30", "2024-03-01"], ["2024-02-01", null], ["", ""]]) {
     assert.deepEqual(range(from, to), month);
   }
-  for (const period of ["", "007", "7.0", "90", "7&from=1"]) {
+  for (const period of ["", "007", "7.0", "91", "7&from=1"]) {
     assert.deepEqual(historyWindow({ period }, now), month);
   }
 });
@@ -112,21 +114,49 @@ test("changing dates recomputes source, weighted totals and common days from the
 });
 
 test("weekly, national and per-provider totals use separate windows and sample floors", () => {
+  const dates = ooniDates(new Date("2026-12-27T14:00:00Z"));
+  assert.deepEqual(dates, { since: "2026-12-20", until: "2026-12-27", history_since: "2026-09-29", history_until: "2026-12-28" });
   const data = groupHistory([
+    measurement("2026-09-28", 12389, 15),
+    measurement("2026-09-29", 12389, 12, 4),
     measurement("2026-12-10", 12389, 8, 3, 1),
     measurement("2026-12-20", "AS12389", 4, 2),
     measurement("2026-12-20", 8359, 6, 1),
     measurement("2026-12-21", 12389, 5),
     measurement("2026-12-22", 0, 5, 1),
-  ], "2026-12-20");
+    measurement("2026-12-27", 12389, 5, 1),
+    measurement("2026-12-28", 12389, 5),
+  ], dates);
   assert.deepEqual([data.measurements, data.anomaly, data.confirmed], [20, 4, 0]);
   assert.deepEqual(data.asns.map((s) => [s.asn, s.measurements]), [[12389, 9], [8359, 6]]);
-  assert.equal(data.days[1].measurements, 10);
+  assert.equal(data.days[2].measurements, 10);
   assert.deepEqual(data.providers[12389], [
+    { day: "2026-09-29", measurements: 12, anomaly: 4, confirmed: 0 },
     { day: "2026-12-10", measurements: 8, anomaly: 3, confirmed: 1 },
     { day: "2026-12-21", measurements: 5, anomaly: 0, confirmed: 0 },
+    { day: "2026-12-27", measurements: 5, anomaly: 1, confirmed: 0 },
   ]);
   assert.equal(data.providers[0], undefined);
+});
+
+test("rolling history equals a full 90-day import after corrections and expiry", () => {
+  const dates = ooniDates(new Date("2026-12-27T04:30:00Z"));
+  const older = [measurement("2026-09-29", 12389, 7), measurement("2026-12-19", 8359, 8)];
+  const previous = groupHistory([
+    measurement("2026-09-28", 1, 50), ...older, measurement("2026-12-20", 12389, 20),
+    measurement("2026-12-24", 1, 8), measurement("2026-12-26", 8359, 5),
+  ], ooniDates(new Date("2026-12-26T04:30:00Z")));
+  const recent = [measurement("2026-12-20", 12389, 4), measurement("2026-12-26", 8359, 15, 2), measurement("2026-12-27", 31213, 6)];
+  const rolled = groupHistory(recent, dates, previous);
+  assert.deepEqual(rolled, groupHistory([...older, ...recent], dates));
+  assert.equal(rolled.measurements, 19);
+  assert.deepEqual(Object.keys(rolled.providers), ["8359", "12389", "31213"]);
+  const series = [12389, 8359].map((asn) => ({ asn, days: [], ooni: rolled.providers[asn] }));
+  const at = Date.parse(dates.until);
+  const quarter = compareHistory(series, historyWindow({ period: "90" }, at).dates);
+  assert.equal(quarter.lines[0].total, 7);
+  assert.equal(quarter.lines[1].total, 23);
+  assert.equal(compareHistory(series, historyWindow({ period: "30" }, at).dates).lines[0].total, 0);
 });
 
 test("country data never fills an absent, regional or connection-specific provider series", () => {

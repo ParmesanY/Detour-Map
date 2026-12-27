@@ -49,14 +49,15 @@ The comparison uses the same period and connection type for both shares. The ser
 history chart follow the region, which stays in the URL even when data is sparse. A dash means there
 are too few measurements to publish. OONI and VPN protocol results are countrywide.
 
-**[Compare ISPs](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&period=7).**
+**[Compare ISPs over 90 days](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&period=90).**
 Choose up to four networks in the table or search by name or network number (ASN) above the chart.
 Select a name in the legend to highlight its line or × to remove it. Each network has its own `asn` in the URL.
 The selection affects only the chart and its daily table.
 
-Choose the last 7, 14 or 30 days, including today in UTC, independently of the map window.
-Custom dates can cover any part of the last 30 days, including both endpoints.
-Links preserve the rolling period (`period=7` or `period=14`, with 30 days as the default) or fixed dates (`from` and `to`).
+Choose the last 7, 14, 30 or 90 days independently of the map window.
+Custom dates can cover any part of the last 90 days, including both endpoints. Days follow UTC.
+Today's counts are partial. Links preserve the rolling period (for example `period=90`) or fixed dates (`from` and `to`).
+The chart defaults to 30 days.
 Each percentage uses all available measurements for that network within the selected period.
 Hover or tap to see daily values. Gaps and dashes represent missing data. When both sources are available,
 the Detour and OONI buttons switch all lines together.
@@ -156,7 +157,7 @@ would, so reports made with one are refused.
 |---|---|
 | Code | [MIT](LICENSE) |
 | The map's aggregated data (`/v1/*`) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| [OONI](https://ooni.org/) Web Connectivity, 7-day summary and 30-day history | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
+| [OONI](https://ooni.org/) Web Connectivity, summary for 7 full days and 90-day history | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
 | Network names | [RIPE NCC](https://ftp.ripe.net/ripe/asnames/) |
 | Connectivity outages by region ([IODA](https://ioda.inetintel.cc.gatech.edu/), Georgia Tech), the map's fallback layer | attributed; IODA publishes no data license, we show derived hours and link back |
 | RKN register status ([antifilter.download](https://antifilter.download/) export) | facts from a public register |
@@ -175,7 +176,7 @@ Everything is open and CORS-enabled.
 | `GET /v1/summary?days=1\|7\|30&net=home\|mobile[&region=MOW]` | Every target, nationwide or in the selected region |
 | `GET /v1/map?target=youtube` | One target by region |
 | `GET /v1/isps?target=youtube&region=MOW` | One target by ISP |
-| `GET /v1/history?target=youtube&days=30&asn=12389&region=MOW&net=home` | One target by day with optional ISP, region and connection filters |
+| `GET /v1/history?target=youtube&days=90&asn=12389&region=MOW&net=home` | One target over 1–90 days with optional ISP, region and connection filters |
 | `GET /v1/strategies?engine=winws\|byedpi[&asn=N][&target=ID]` | Strategies that work for an ISP (the asking connection's ISP by default) |
 | `POST /v1/report`, `POST /v1/strategies` | Reports from the probe and from tune |
 
@@ -212,7 +213,9 @@ The map and public data remain usable when the collector is unreachable. The che
 To refresh external data, run `node site/tools/fetch-external.mjs` at the repository root.
 Publish `data/external.json` with the matching files under `data/history/`.
 For interface-only pushes, Pages can reuse a complete snapshot from the same UTC day.
-Daily and manual runs fetch new data. If OONI queries fail or history files are missing, the previous site stays live.
+Daily runs fetch the last seven complete days and today from OONI, keeping older days from a verified snapshot for the same domain.
+Manual runs and runs without a matching snapshot fetch the full 90 days.
+If OONI queries fail or history files are missing, the previous site stays live.
 
 Deploying your own instance: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (put the id into
 `wrangler.jsonc`), `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

@@ -1,5 +1,5 @@
 // Builds site/public/data/external.json: what other open sources say about each target.
-//   - OONI: Web Connectivity by ISP (ASN), 7-day summary and 30-day history under data/history/.
+//   - OONI: Web Connectivity by ISP (ASN), 7-day summary and 90-day history under data/history/.
 //     OONI data is CC BY-NC-SA 4.0 (https://github.com/ooni/license), shown as a separate, attributed layer.
 //   - The RKN register as exported by antifilter.download (domains.lst), and antifilter's community list of
 //     domains that need a bypass without being in the register (or are geo-blocked by the service itself).
@@ -10,7 +10,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { groupHistory, providerNames } from "./ooni-history.mjs";
+import { groupHistory, ooniDates, providerNames } from "./ooni-history.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "site", "public", "data", "external.json");
@@ -24,8 +24,7 @@ const withHost = targets.filter((t) => t.host && (t.kind ?? "site") !== "control
 const day = (d) => d.toISOString().slice(0, 10);
 const until = new Date();
 const since = new Date(until.getTime() - OONI_DAYS * 86400_000);
-const HISTORY_DAYS = 30;
-const historySince = new Date(until.getTime() - (HISTORY_DAYS - 1) * 86400_000);
+const dates = ooniDates(until);
 
 async function get(url, timeoutMs = 60_000) {
   const request = () => fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs) });
@@ -44,20 +43,30 @@ async function get(url, timeoutMs = 60_000) {
 // ---- OONI ----
 
 // A single request supplies both the rolling week and the daily series for every provider.
-async function ooniFor(domain) {
+async function ooniFor(domain, saved) {
+  const previous = saved?.domain === domain ? saved : null;
   const q = new URLSearchParams({
     probe_cc: "RU",
     test_name: "web_connectivity",
     domain,
-    since: day(historySince),
-    until: day(until),
+    since: previous ? dates.since : dates.history_since,
+    until: dates.history_until,
     axis_x: "measurement_start_day",
     axis_y: "probe_asn",
     time_grain: "day",
   });
-  await delay(1500);
-  const body = await (await get(`https://api.ooni.io/api/v1/aggregation?${q}`)).json();
-  return { domain, ...groupHistory(body.result ?? [], day(since)) };
+  for (let attempt = 0; ; attempt++) {
+    await delay(attempt ? 15_000 : 1500);
+    try {
+      const body = await (await get(`https://api.ooni.io/api/v1/aggregation?${q}`, 90_000)).json();
+      if (!Array.isArray(body.result)) throw new Error("Missing OONI results");
+      return { domain, ...groupHistory(body.result, dates, previous) };
+    } catch (e) {
+      // The aggregation API sometimes returns 400 for a query that succeeds on retry.
+      if (attempt || (e.status && e.status !== 400 && e.status < 500)) throw e;
+      console.warn("Retrying OONI", domain, e.message);
+    }
+  }
 }
 
 async function asnNames(asns) {
@@ -72,14 +81,21 @@ async function asnNames(asns) {
 }
 
 async function ooni() {
-  const result = { source: "OONI Explorer / API", url: "https://explorer.ooni.org/", license: "CC BY-NC-SA 4.0", since: day(since), until: day(until), targets: {} };
+  const result = { source: "OONI Explorer / API", url: "https://explorer.ooni.org/", license: "CC BY-NC-SA 4.0", ...dates, targets: {} };
+  const snapshot = process.env.OONI_SNAPSHOT;
+  const saved = snapshot && JSON.parse(await readFile(join(snapshot, "external.json"), "utf8")).ooni;
+  const reusable = saved?.history_since <= dates.history_since && saved.until > dates.since && saved.until <= dates.until;
   for (const t of withHost) {
     try {
+      const previous = reusable ? saved.targets[t.id] : null;
+      if (previous?.history_asns?.length) {
+        previous.providers = JSON.parse(await readFile(join(snapshot, "history", `${t.id}.json`), "utf8"));
+      }
       // OONI's test lists mostly use the bare domain; try what we probe first, then the other form.
       const bare = t.host.replace(/^www\./, "");
-      let r = await ooniFor(t.host);
+      let r = await ooniFor(t.host, previous);
       if (r.measurements === 0) {
-        const other = await ooniFor(bare === t.host ? `www.${bare}` : bare);
+        const other = await ooniFor(bare === t.host ? `www.${bare}` : bare, previous);
         if (other.measurements || other.days.length > r.days.length) r = other;
       }
       const { providers, ...summary } = r;

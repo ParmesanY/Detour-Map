@@ -163,6 +163,25 @@ describe("aggregation and the read API", () => {
     expect((await api("/v1/history?target=x&asn=8359")).days).toEqual([expect.objectContaining({ blocked: 0, probes: 3 })]);
   });
 
+  it("serves 90 days of provider aggregates without extending raw report retention", async () => {
+    for (const offset of [90, 89, 60]) {
+      const date = new Date(NOW.getTime() - offset * 86400000);
+      for (let i = 1; i <= (offset === 60 ? 2 : 3); i++) {
+        await ingest(env, makeReport({ x: SNI_BLOCK }), origin(i), date);
+      }
+      await runMaintenance(env.DB, date);
+    }
+    await runMaintenance(env.DB, NOW);
+    expect(await env.DB.prepare("SELECT COUNT(*) FROM reports").first("COUNT(*)")).toBe(0);
+    const path = "/v1/history?target=x&asn=12389&region=MOW&net=home";
+    expect((await api(path + "&days=90")).days).toEqual([
+      expect.objectContaining({ day: "2026-08-19", probes: 3, blocked: 1 }),
+    ]);
+    expect((await api(path + "&days=30")).days).toEqual([]);
+    expect((await api("/v1/isps?target=x&days=90")).isps).toEqual([expect.objectContaining({ asn: 12389, probes: 3 })]);
+    await expect(api(path + "&days=91")).rejects.toThrow("days must be 1..90");
+  });
+
   it("whitelist reports are counted under _whitelist", async () => {
     const dead = { tcp: "timeout", tls: undefined, http: undefined };
     const wl = { cloudflare: dead, hetzner: dead, ovh: dead, vultr: dead, linode: dead, "telegram-dc2": dead, "telegram-dc4": dead, "cloudflare-dns": dead };
