@@ -75,8 +75,7 @@ async function ooniRows(domain, since, until) {
 async function ooniFor(domain, saved) {
   const previous = saved?.domain === domain ? saved : null;
   const recent = await ooniRows(domain, previous ? dates.since : dates.history_since, dates.history_until);
-  const older = previous ? [] : await ooniRows(domain, dates.previous_since, dates.history_since);
-  return { domain, ...groupHistory(older.concat(recent), dates, previous) };
+  return { domain, ...groupHistory(recent, dates, previous) };
 }
 
 async function asnNames(asns) {
@@ -94,26 +93,35 @@ async function ooni() {
   const result = { source: "OONI Explorer / API", url: "https://explorer.ooni.org/", license: "CC BY-NC-SA 4.0", ...dates, targets: {} };
   const snapshot = process.env.OONI_SNAPSHOT;
   const saved = snapshot && JSON.parse(await readFile(join(snapshot, "external.json"), "utf8")).ooni;
+  const extend = saved?.history_since === dates.history_since && saved.until === dates.until && !saved.previous_since;
   const reusable = saved?.previous_since <= dates.previous_since && saved.until > dates.since && saved.until <= dates.until;
   const dir = join(dirname(out), "history");
   await mkdir(dir, { recursive: true });
   for (const t of withHost) {
     try {
-      const previous = reusable ? saved.targets[t.id] : null;
-      if (previous) {
+      const previous = reusable || extend ? saved.targets[t.id] : null;
+      if (previous?.history_asns?.length) {
         previous.providers = JSON.parse(await readFile(join(snapshot, "history", `${t.id}.json`), "utf8"));
       }
       // OONI's test lists mostly use the bare domain; try what we probe first, then the other form.
       const bare = t.host.replace(/^www\./, "");
-      let r = await ooniFor(t.host, previous);
-      if (r.measurements === 0) {
+      let r = extend ? previous : await ooniFor(t.host, previous);
+      if (!extend && r.measurements === 0) {
         const other = await ooniFor(bare === t.host ? `www.${bare}` : bare, previous);
         if (other.measurements || other.days.length > r.days.length) r = other;
       }
-      const { providers, ...summary } = r;
+      const { providers = {}, ...summary } = r;
       // Keep dormant networks in the rolling archive, out of the 90-day picker.
       const history_asns = Object.keys(providers).filter((asn) => providers[asn].some((d) => d.day >= dates.history_since)).map(Number);
-      await writeFile(join(dir, `${t.id}.json`), JSON.stringify(providers));
+      if (history_asns.length) {
+        // Backfill only the chosen domain, and only if there are networks to compare.
+        if (!reusable || !previous?.providers || previous.domain !== r.domain) {
+          const older = await ooniRows(r.domain, dates.previous_since, dates.history_since);
+          const archive = groupHistory(older, dates).providers;
+          for (const [asn, rows] of Object.entries(archive)) providers[asn] = rows.concat(providers[asn] ?? []);
+        }
+        await writeFile(join(dir, `${t.id}.json`), JSON.stringify(providers));
+      }
       result.targets[t.id] = { ...summary, history_asns };
     } catch (e) {
       console.warn("OONI unavailable", t.id, e.message);

@@ -45,7 +45,7 @@ jobs:
           npm ci --prefix collector
           npm run test:check --prefix collector
           node --test site/test/history.test.mjs
-      - name: Restore verified history for the rolling 90-day window
+      - name: Restore verified provider history
         if: github.event_name != 'workflow_dispatch'
         id: snapshot
         env:
@@ -54,10 +54,17 @@ jobs:
           today=$(date -u +%F)
           while read -r run sha; do
             git merge-base --is-ancestor "$sha" HEAD || continue
-            git diff --quiet "$sha" HEAD -- spec site/public/history.js site/tools/{fetch-external.mjs,ooni-history.mjs,ne-region-codes.json} || continue
+            git diff --quiet "$sha" HEAD -- spec site/public/history.js site/tools/ne-region-codes.json || continue
             dir="$RUNNER_TEMP/map-$run"
             gh run download "$run" -n github-pages -D "$dir" || continue
             tar -xf "$dir/artifact.tar" -C "$dir" ./data || continue
+            # A same-day 90-day release only needs the earlier window. Never publish it as-is.
+            if ! jq -e '.ooni.previous_since' "$dir/data/external.json" >/dev/null; then
+              node site/tools/check-data.mjs "$dir/data" "$today" --current-only || continue
+              echo "previous=$dir/data" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            git diff --quiet "$sha" HEAD -- site/tools/{fetch-external.mjs,ooni-history.mjs} || continue
             node site/tools/check-data.mjs "$dir/data" || continue
             if [[ "$GITHUB_EVENT_NAME" == push && "$(jq -r '.ooni.until' "$dir/data/external.json")" == "$today" ]]; then
               cp -R "$dir/data/." site/public/data/
