@@ -33,7 +33,7 @@ export function toggleProvider(selected, asn) {
   return selected.length === MAX_PROVIDERS ? selected : [...selected, asn];
 }
 
-function sourceLines(series, source, visible) {
+export function sourceLines(series, source, visible) {
   const detour = source === "detour";
   return series.map(({ asn, days, ooni }) => {
     const points = new Map();
@@ -50,6 +50,21 @@ function sourceLines(series, source, visible) {
     }
     return { asn, points, total, share: total ? affected / total : null };
   });
+}
+
+// Use the precision of the published Detour shares. For ties, show larger samples first.
+export function rankProviders(lines, descending = false, minDays = 1) {
+  const rows = [];
+  for (const line of lines) {
+    const asn = parseAsn(line.asn);
+    const days = line.points?.size ?? line.days;
+    const { total, share } = line;
+    if (!asn || !Number.isSafeInteger(days) || days < minDays || days > HISTORY_DAYS) continue;
+    if (!Number.isSafeInteger(total) || total < days || !Number.isFinite(share) || share < 0 || share > 1) continue;
+    rows.push({ asn, total, days, rate: Math.round(share * 1000) / 10 });
+  }
+  rows.sort((a, b) => (descending ? b.rate - a.rate : a.rate - b.rate) || b.total - a.total || a.asn - b.asn);
+  return rows.map((row, i) => ({ ...row, place: i + 1 }));
 }
 
 // Use one method across all networks. Prefer wider coverage, then more days with data.

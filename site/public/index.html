@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=6">
-  <script type="module" src="app.js?v=6"></script>
+  <link rel="stylesheet" href="style.css?v=7">
+  <script type="module" src="app.js?v=7"></script>
 </head>
 <body>
   <header class="top">
@@ -40,8 +40,8 @@
           </select>
         </div>
         <div class="field">
-          <span class="label">Период</span>
-          <div class="seg" role="radiogroup" aria-label="Период" data-name="days">
+          <span class="label">Период карты</span>
+          <div class="seg" role="radiogroup" aria-label="Период карты" data-name="days">
             <button role="radio" data-value="1">сутки</button>
             <button role="radio" data-value="7">7 дней</button>
             <button role="radio" data-value="30">30 дней</button>
@@ -99,17 +99,48 @@
       </section>
 
       <div class="grid2">
-        <section class="panel" aria-labelledby="isps-title">
-          <h2 id="isps-title" class="panel-title">Провайдеры <span class="hint" id="isps-sub"></span></h2>
-          <table class="data">
+        <section class="panel" id="provider-list" aria-labelledby="isps-title">
+          <div class="panel-head">
+            <h2 id="isps-title" class="panel-title"><span id="isps-caption">Провайдеры</span> <span class="hint" id="isps-sub"></span></h2>
+            <button type="button" class="link" id="rank-toggle" aria-controls="ranking" aria-expanded="false">Рейтинг</button>
+          </div>
+          <table class="data" id="isp-summary">
             <thead><tr><th>Провайдер</th><th class="num">Замеры</th><th>Блокировка</th><th>Способ</th></tr></thead>
             <tbody id="isp-rows"></tbody>
           </table>
+          <div id="ranking" hidden>
+            <button type="button" class="link" id="rank-period" aria-controls="history-period" title="Изменить период графика и рейтинга"></button>
+            <div class="rank-filters">
+              <select id="rank-scope" aria-label="Какие сети включить в рейтинг">
+                <option value="selected" id="rank-selected">На графике</option>
+                <option value="detour">Все сети · Detour</option>
+                <option value="ooni" id="rank-ooni">Все сети · OONI</option>
+              </select>
+              <input id="rank-search" type="search" autocomplete="off" placeholder="Имя или ASN" aria-label="Найти сеть в рейтинге" aria-controls="rank-rows">
+            </div>
+            <p class="history-note" id="rank-metric"></p>
+            <p class="map-note" id="rank-error" role="alert" hidden>Не удалось загрузить весь рейтинг. <button class="link" id="rank-retry">Повторить</button></p>
+            <div class="rank-stats">
+              <label class="common-filter" id="rank-full-filter"><input type="checkbox" id="rank-full" aria-controls="rank-rows">Замеры каждый день</label>
+              <p class="history-note" id="rank-status" role="status"></p>
+            </div>
+            <div id="rank-scroll">
+              <table class="data" aria-label="Рейтинг провайдеров" aria-describedby="rank-metric">
+                <thead><tr>
+                  <th scope="col" class="num" title="При равной доле выше сеть с большим числом замеров">№</th><th scope="col">Провайдер</th>
+                  <th scope="col" class="num">Дни</th><th scope="col" class="num">Замеры</th>
+                  <th scope="col" class="num" id="rank-share" aria-sort="ascending"><button type="button" class="link" id="rank-sort">Доля ↑</button></th>
+                </tr></thead>
+                <tbody id="rank-rows"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
         <section class="panel" id="provider-history" aria-labelledby="history-title">
+          <button type="button" class="link" id="open-ranking" aria-controls="ranking">Рейтинг</button>
           <h2 id="history-title" class="panel-title"><span id="history-caption">История</span> <span class="hint" id="history-range"></span> <span class="hint" id="history-sub"></span></h2>
-          <div class="seg" data-name="period" role="radiogroup" aria-label="Период графика" id="history-period">
+          <div class="seg" data-name="period" role="radiogroup" aria-label="Период графика и рейтинга" id="history-period">
             <button role="radio" data-value="7">7 дней</button>
             <button role="radio" data-value="14">14 дней</button>
             <button role="radio" data-value="30">30 дней</button>
@@ -137,7 +168,7 @@
               <button role="radio" data-value="ooni">OONI</button>
             </div>
             <label class="common-filter" title="Учитывать только дни с замерами у всех выбранных сетей">
-              <input type="checkbox" id="common-only" aria-controls="history-legend history history-table">Только общие дни
+              <input type="checkbox" id="common-only" aria-controls="history-legend history history-table rank-rows">Только общие дни
               <span id="common-count"></span>
             </label>
           </div>

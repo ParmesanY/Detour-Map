@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, fetchJson } from "../data.js";
-import { compareHistory, historyWindow, selection, toggleProvider } from "../comparison.js";
+import { api, detourRanking, fetchJson } from "../data.js";
+import { compareHistory, historyWindow, rankProviders, selection, sourceLines, toggleProvider } from "../comparison.js";
 import { groupHistory, ooniDates, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -262,4 +262,77 @@ test("when both sources cover the same networks, compare the longer series by de
   }));
   assert.equal(compareHistory(series, dates).source, "ooni");
   assert.equal(compareHistory(series, dates, "detour").common, 1);
+});
+
+test("rank all networks by weighted share in the selected window, optionally requiring every day", () => {
+  const dates = ["2026-12-24", "2026-12-25"];
+  const data = {
+    1: [
+      { day: "2026-12-23", measurements: 300, anomaly: 300, confirmed: 0 },
+      { day: dates[0], measurements: 90, anomaly: 1, confirmed: 1 },
+      { day: dates[1], measurements: 10, anomaly: 7, confirmed: 1 },
+    ],
+    2: [{ day: dates[0], measurements: 8, anomaly: 0, confirmed: 0 }],
+    3: dates.map((day) => ({ day, measurements: 6, anomaly: 1, confirmed: 0 })),
+    4: [{ day: dates[1], measurements: 4, anomaly: 4, confirmed: 0 }],
+    5: [{ day: dates[1], measurements: 10, anomaly: 1, confirmed: 0 }],
+  };
+  const series = [1, 2, 3, 4, 5].map((asn) => ({ asn, days: [], ooni: ooniSeries({}, { asn }, data) }));
+  const lines = sourceLines(series, "ooni", new Set(dates));
+  assert.deepEqual(rankProviders(lines), [
+    { place: 1, asn: 2, days: 1, total: 8, rate: 0 },
+    { place: 2, asn: 1, days: 2, total: 100, rate: 10 },
+    { place: 3, asn: 5, days: 1, total: 10, rate: 10 },
+    { place: 4, asn: 3, days: 2, total: 12, rate: 16.7 },
+  ]);
+  assert.deepEqual(rankProviders(lines, true).map((r) => r.asn), [3, 1, 5, 2]);
+  assert.deepEqual(rankProviders(lines, false, dates.length).map((r) => [r.place, r.asn]), [[1, 1], [2, 3]]);
+  assert.deepEqual(lines.map((l) => l.asn), [1, 2, 3, 4, 5]);
+  const shared = compareHistory(series.slice(0, 3), dates, "ooni", true);
+  assert.deepEqual(rankProviders(shared.lines).map((r) => r.rate), [0, 2.2, 16.7]);
+  assert.deepEqual(rankProviders(compareHistory(series, dates, "ooni", true).lines), []);
+});
+
+test("rank published Detour aggregates without treating missing or malformed data as zero", () => {
+  const row = { asn: 8359, days: 5, total: 25, share: 0.6 };
+  const lines = [row, { ...row, asn: 12389 }, { ...row, asn: 31213, share: 1 },
+    ...[{ share: null }, { share: -1 }, { share: 2 }, { asn: 0 }, { days: 0 }, { total: 0 }].map((v) => ({ ...row, ...v }))];
+  assert.deepEqual(rankProviders(lines, true).map((r) => [r.asn, r.rate]), [[31213, 100], [8359, 60], [12389, 60]]);
+  assert.deepEqual(rankProviders(lines, false, 7), []);
+});
+
+test("rolling rankings use one exact aggregate and reject stale windows", async (t) => {
+  const { dates, max } = historyWindow({ period: "14" });
+  const filter = { target: "youtube", region: "MOW", net: "home" };
+  const isps = { ...filter, from: dates[0], to: max, isps: [{ asn: 8359, sample_days: 9, probes: 45, blocked: 0.2 }] };
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json(isps));
+  const read = (scope) => detourRanking("", scope, dates, () => true);
+  const expected = [{ asn: 8359, days: 9, total: 45, share: 0.2 }];
+  assert.deepEqual(await read({ ...filter, isps }), expected);
+  assert.equal(request.mock.callCount(), 0);
+  assert.deepEqual(await read(filter), expected);
+  assert.equal(request.mock.calls[0].arguments[0], "/v1/isps?target=youtube&region=MOW&net=home&days=14");
+  isps.from = dates[1];
+  assert.equal(await read(filter), null);
+});
+
+test("older rankings reuse daily rows, preserve scope and never rank an incomplete response", async (t) => {
+  const dates = ["2025-11-02", "2025-11-03"];
+  const historyIsps = { target: "youtube", region: "MOW", from: "2025-11-01", to: "2025-11-30",
+    isps: [1, 2, 3, 4, 5, 6].map((asn) => ({ asn })) };
+  const scope = { target: "youtube", region: "MOW", net: "mobile", histories: new Map(), historyIsps };
+  const read = () => detourRanking("", scope, dates, () => true);
+  const request = t.mock.method(globalThis, "fetch", async (url) => {
+    const asn = Number(new URL(url, "https://example.com").searchParams.get("asn"));
+    return Response.json({ target: "youtube", region: "MOW", asn, days: [
+      { day: "2025-11-01", probes: 100, blocked: 1 }, { day: dates[1], probes: 10, blocked: asn / 10 },
+    ] });
+  });
+  assert.deepEqual(rankProviders(await read()).map((r) => r.rate), [10, 20, 30, 40, 50, 60]);
+  assert.ok(request.mock.calls.every(({ arguments: [url] }) => url.includes("region=MOW&net=mobile&asn=") && url.endsWith("days=90")));
+  await read();
+  assert.equal(request.mock.callCount(), 6);
+  scope.histories.delete(1);
+  request.mock.mockImplementation(async () => Response.json({ target: "youtube", region: "SPE", asn: 1, days: [] }));
+  assert.equal(await read(), null);
 });
