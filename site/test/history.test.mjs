@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, fetchJson } from "../data.js";
-import { compareHistory, selection, toggleProvider } from "../comparison.js";
+import { compareHistory, historyWindow, selection, toggleProvider } from "../comparison.js";
 import { groupHistory, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -48,14 +48,67 @@ test("parse numeric and AS-prefixed identifiers, rejecting invalid URL input", (
   }
 });
 
-test("select a 30-day history independently of the map window and check the API scope", () => {
-  const params = historyParams({ ...scope, days: "1", layer: "outages", region: "TA", net: "mobile" });
+test("fetch the same 30-day history for every map and chart period and check the API scope", () => {
+  const params = historyParams({ ...scope, days: "1", period: "7", layer: "outages", region: "TA", net: "mobile" });
   assert.deepEqual(params, { target: "youtube", region: "TA", net: "mobile", asn: 12389, days: 30 });
   const result = { target: "youtube", region: "TA", asn: 12389, days: [] };
   assert.ok(matchesHistory(result, params));
   for (const mismatch of [{ asn: null }, { asn: 8359 }, { target: "x" }, { region: null }, { days: {} }]) {
     assert.equal(matchesHistory({ ...result, ...mismatch }, params), false);
   }
+});
+
+test("chart presets include the current UTC day independently of local dates and the map", () => {
+  const now = Date.parse("2027-01-03T01:45:00+03:00");
+  for (const [period, first] of [["7", "2026-12-27"], ["14", "2026-12-20"], ["30", "2026-12-04"]]) {
+    const window = historyWindow({ days: "1", period }, now);
+    assert.equal(window.period, period);
+    assert.equal(window.dates.length, Number(period));
+    assert.equal(window.dates[0], first);
+    assert.equal(window.dates.at(-1), "2027-01-02");
+    assert.equal(window.min, "2026-12-04");
+    assert.equal(window.max, "2027-01-02");
+  }
+});
+
+test("custom periods include both endpoints and fall back safely for expired or malformed links", () => {
+  const now = Date.parse("2024-03-01T00:00:00Z");
+  const range = (from, to) => historyWindow({ period: "custom", from, to }, now);
+  assert.deepEqual(range("2024-02-28", "2024-03-01").dates, ["2024-02-28", "2024-02-29", "2024-03-01"]);
+  assert.deepEqual(range("2024-02-01", "2024-02-01").dates, ["2024-02-01"]);
+  assert.equal(range("2024-02-01", "2024-03-01").period, "custom");
+  const month = historyWindow({}, now);
+  for (const [from, to] of [["2024-02-02", "2024-02-01"], ["2024-01-31", "2024-02-09"],
+    ["2024-02-01", "2024-03-02"], ["2024-02-30", "2024-03-01"], ["2024-02-01", null], ["", ""]]) {
+    assert.deepEqual(range(from, to), month);
+  }
+  for (const period of ["", "007", "7.0", "90", "7&from=1"]) {
+    assert.deepEqual(historyWindow({ period }, now), month);
+  }
+});
+
+test("changing dates recomputes source, weighted totals and common days from the same data", () => {
+  const now = Date.parse("2026-12-24T11:00Z");
+  const series = [12389, 8359].map((asn) => ({
+    asn,
+    days: [{ day: "2026-12-24", probes: 8, blocked: 0.25 }],
+    ooni: [
+      { day: "2026-12-12", measurements: 90, anomaly: 1, confirmed: 1 },
+      { day: "2026-12-13", measurements: 10, anomaly: 7, confirmed: 1 },
+    ],
+  }));
+  const week = compareHistory(series, historyWindow({ period: "7" }, now).dates);
+  assert.equal(week.source, "detour");
+  assert.equal(week.both, false);
+  assert.equal(week.lines[0].total, 8);
+  const fortnight = compareHistory(series, historyWindow({ period: "14" }, now).dates);
+  assert.equal(fortnight.source, "ooni");
+  assert.equal(fortnight.common, 2);
+  assert.equal(fortnight.lines[0].share, 0.1);
+  const day = compareHistory(series, historyWindow({ period: "custom", from: "2026-12-13", to: "2026-12-13" }, now).dates);
+  assert.equal(day.common, 1);
+  assert.equal(day.lines[0].total, 10);
+  assert.equal(day.lines[0].share, 0.8);
 });
 
 test("weekly, national and per-provider totals use separate windows and sample floors", () => {

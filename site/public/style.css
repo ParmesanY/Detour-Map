@@ -291,7 +291,33 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 /* History */
 #provider-history { scroll-margin-top: 12px; }
 #provider-history[aria-busy=true] :is(#history, #history-legend, #history-table, #history-note, #compare-metric) { visibility: hidden; }
-#history-sub { display: block; margin: 3px 0 0; }
+#history-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+#history-sub { width: 100%; margin: 3px 0 0; }
+#history-range { margin: 0; }
+#history-period, #history-dates { margin-bottom: 10px; }
+#history-period button { flex: 1 0 auto; min-height: 32px; }
+#history-dates { display: flex; gap: 8px; flex-wrap: wrap; }
+#history-dates label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 152px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+#history-dates input {
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px;
+  background: var(--panel-head);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 13px var(--mono);
+}
+#history-dates input:focus-visible { outline: 2px solid var(--accent); }
+#period-note { color: var(--ink-2); }
 .history-filter { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
 #isp-picker { flex: 1; min-width: 0; background: var(--panel-head); border: 1px solid var(--line); border-radius: 4px; }
 #history-provider { display: flex; align-items: center; gap: 8px; font-weight: 500; cursor: pointer; padding: 8px 10px; }

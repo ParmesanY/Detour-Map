@@ -46,15 +46,18 @@ flowchart LR
 
 **Compare a region with the whole country.** Pick a region on the map, in the selector or in the table.
 The comparison uses the same period and connection type for both shares. The service list, ISPs and
-30-day history follow the region, which stays in the URL even when data is sparse. A dash means there
+history chart follow the region, which stays in the URL even when data is sparse. A dash means there
 are too few measurements to publish. OONI and VPN protocol results are countrywide.
 
-**[Compare ISPs over 30 days](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359).**
+**[Compare ISPs](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&period=7).**
 Choose up to four networks in the table or search by name or network number (ASN) above the chart.
 Select a name in the legend to highlight its line or × to remove it. Each network has its own `asn` in the URL.
 The selection affects only the chart and its daily table.
 
-The chart spans 30 days regardless of the map window. Each percentage uses all available measurements for that network.
+Choose the last 7, 14 or 30 days, including today in UTC, independently of the map window.
+Custom dates can cover any part of the last 30 days, including both endpoints.
+Links preserve the rolling period (`period=7` or `period=14`, with 30 days as the default) or fixed dates (`from` and `to`).
+Each percentage uses all available measurements for that network within the selected period.
 Hover or tap to see daily values. Gaps and dashes represent missing data. When both sources are available,
 the Detour and OONI buttons switch all lines together.
 

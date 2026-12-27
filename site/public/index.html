@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=3">
-  <script type="module" src="app.js?v=3"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script type="module" src="app.js?v=4"></script>
 </head>
 <body>
   <header class="top">
@@ -108,7 +108,18 @@
         </section>
 
         <section class="panel" id="provider-history" aria-labelledby="history-title">
-          <h2 id="history-title" class="panel-title"><span id="history-caption">История за 30 дней</span> <span class="hint" id="history-sub"></span></h2>
+          <h2 id="history-title" class="panel-title"><span id="history-caption">История</span> <span class="hint" id="history-range"></span> <span class="hint" id="history-sub"></span></h2>
+          <div class="seg" data-name="period" role="radiogroup" aria-label="Период графика" id="history-period">
+            <button role="radio" data-value="7">7 дней</button>
+            <button role="radio" data-value="14">14 дней</button>
+            <button role="radio" data-value="30">30 дней</button>
+            <button role="radio" data-value="custom" aria-controls="history-dates">Свои даты</button>
+          </div>
+          <div id="history-dates" hidden>
+            <label>С <input type="date" id="history-from" required aria-label="Начало периода, UTC"></label>
+            <label>По <input type="date" id="history-to" required aria-label="Конец периода включительно, UTC"></label>
+          </div>
+          <p class="history-note" id="period-note" role="status" hidden></p>
           <div class="history-filter">
             <details id="isp-picker">
               <summary id="history-provider"><span id="provider-action">Сравнить</span><span id="provider-label">Все провайдеры</span></summary>

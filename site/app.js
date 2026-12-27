@@ -3,7 +3,7 @@ import { TARGETS, WHITELIST_TARGET as WHITELIST } from "../collector/src/targets
 import geo from "./public/regions.json";
 import { API_BASE, ON_PAGES } from "./public/api.js";
 import { api, fetchJson } from "./data.js";
-import { MAX_PROVIDERS, compareHistory, selection, toggleProvider } from "./comparison.js";
+import { MAX_PROVIDERS, compareHistory, historyWindow, selection, toggleProvider } from "./comparison.js";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
 
 const PAGES = "https://parmesany.github.io/Detour-Map/";
@@ -39,7 +39,10 @@ const HOUR_BINS = [1, 6, 24, 72];
 const HOUR_LABELS = ["<1 ч", "1–6", "6–24", "24–72", "72 ч+"];
 const SOURCE_NAMES = { bgp: "BGP", "ping-slash24": "активный пинг", "merit-nt": "телескоп", gtr: "Google" };
 
-const state = { target: "youtube", days: "1", net: "", region: null, layer: "auto", asns: [], source: "auto" };
+const state = {
+  target: "youtube", days: "1", net: "", region: null, layer: "auto", asns: [], source: "auto",
+  period: "30", from: null, to: null,
+};
 const narrow = matchMedia("(max-width: 820px)");
 /** What the map shows right now: the chosen layer, or outages when ours has nothing for this target. */
 let mapMode = "blocks";
@@ -55,6 +58,9 @@ function readUrl() {
   state.net = ["home", "mobile"].includes(p.get("net")) ? p.get("net") : "";
   state.region = regionShapes.has(p.get("region")) ? p.get("region") : null;
   state.asns = selection(p.getAll("asn"));
+  state.from = p.get("from");
+  state.to = p.get("to");
+  state.period = p.has("from") || p.has("to") ? "custom" : p.get("period") ?? "30";
   state.source = state.asns.length > 1 && ["detour", "ooni"].includes(p.get("source")) ? p.get("source") : "auto";
   state.layer = ["blocks", "outages"].includes(p.get("layer")) ? p.get("layer") : "auto";
 }
@@ -66,6 +72,10 @@ function writeUrl() {
   if (state.net) p.set("net", state.net);
   if (state.region) p.set("region", state.region);
   for (const asn of state.asns) p.append("asn", asn);
+  if (state.period === "custom") {
+    p.set("from", state.from);
+    p.set("to", state.to);
+  } else if (state.period !== "30") p.set("period", state.period);
   if (state.source !== "auto") p.set("source", state.source);
   if (state.layer !== "auto") p.set("layer", state.layer);
   history.replaceState(null, "", `?${p}`);
@@ -111,6 +121,16 @@ function initControls() {
   narrow.addEventListener("change", () => ($("targets").open = !narrow.matches));
   for (const seg of document.querySelectorAll(".seg")) {
     const name = seg.dataset.name;
+    seg.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const buttons = [...seg.querySelectorAll("button:enabled")];
+      if (buttons.length < 2) return;
+      const next = buttons[(buttons.indexOf(e.target) + step + buttons.length) % buttons.length];
+      next.focus();
+      next.click();
+    });
     for (const b of seg.querySelectorAll("button")) {
       b.addEventListener("click", () => {
         state[name] = b.dataset.value;
@@ -118,6 +138,7 @@ function initControls() {
       });
     }
   }
+  $("history-dates").addEventListener("change", changeDates);
   $("region").addEventListener("change", (e) => selectRegion(e.target.value || null));
   $("region-clear").addEventListener("click", () => selectRegion(null));
   for (const id of ["region-rows", "map"]) {
@@ -144,6 +165,7 @@ function syncControls() {
       // The layer switch shows what the map shows (in "auto" that may be outages), not the stored choice.
       const current = seg.dataset.name === "layer" ? mapMode : seg.dataset.name === "source" ? chartSource : state[seg.dataset.name];
       b.setAttribute("aria-checked", String(b.dataset.value === current));
+      b.tabIndex = b.dataset.value === current ? 0 : -1;
     }
   }
 }
@@ -389,7 +411,7 @@ function renderRegion(country) {
 function ispButton(asn, name) {
   const id = parseAsn(asn);
   if (!id) return esc(name || "—");
-  return `<button class="link" data-asn="${id}" aria-controls="provider-history" title="История за 30 дней">${esc(name || "Сеть")}<span class="asn">AS${id}</span></button>`;
+  return `<button class="link" data-asn="${id}" aria-controls="provider-history">${esc(name || "Сеть")}<span class="asn">AS${id}</span></button>`;
 }
 
 function renderIsps(data) {
@@ -430,6 +452,43 @@ function renderIsps(data) {
 let providers = new Map();
 let chartSource = "detour";
 
+function changeDates() {
+  const from = $("history-from");
+  const to = $("history-to");
+  const note = $("period-note");
+  const invalid = !from.validity.valid || !to.validity.valid;
+  if (invalid || from.value > to.value) {
+    note.textContent = invalid
+      ? `Укажите обе даты с ${fmtDate(from.min)} по ${fmtDate(from.max)}. График пока не изменился.`
+      : "Дата начала позже даты окончания. График пока не изменился.";
+    note.hidden = false;
+    return;
+  }
+  state.from = from.value;
+  state.to = to.value;
+  refresh();
+}
+
+function syncPeriod() {
+  const { period, min, max, dates } = historyWindow(state);
+  const note = $("period-note");
+  note.hidden = period === state.period;
+  if (!note.hidden) note.textContent = "Этот период недоступен. Показаны последние 30 дней.";
+  state.period = period;
+  state.from = dates[0];
+  state.to = dates[dates.length - 1];
+  $("history-dates").hidden = period !== "custom";
+  for (const key of ["from", "to"]) {
+    const input = $(`history-${key}`);
+    input.min = min;
+    input.max = max;
+    input.value = state[key];
+  }
+  const start = fmtDate(state.from);
+  $("history-range").textContent = (state.from === state.to ? start : `${start} — ${fmtDate(state.to)}`) + " UTC";
+  return dates;
+}
+
 function providerName(asn) {
   const name = asnName(asn);
   return providers.get(asn) ?? (name ? `${name} · AS${asn}` : `AS${asn}`);
@@ -457,14 +516,14 @@ function syncProvider() {
   $("provider-label").textContent = label;
   $("provider-action").textContent = full ? "Изменить" : count > 1 ? "+ Добавить" : "Сравнить";
   $("history-provider").title = count ? selected.map(providerName).join(", ") : "Выбрать провайдеров для сравнения";
-  $("history-caption").textContent = count > 1 ? "Сравнение за 30 дней" : "История за 30 дней";
+  $("history-caption").textContent = count > 1 ? "Сравнение" : "История";
   $("provider-history").classList.toggle("comparing", count > 1);
   $("isp-clear").hidden = !count;
   for (const button of $("isp-rows").querySelectorAll("[data-asn]")) {
     const index = selected.indexOf(Number(button.dataset.asn));
     button.setAttribute("aria-pressed", String(index >= 0));
     button.disabled = full && index === -1;
-    button.title = index >= 0 ? "Убрать с графика" : full ? "Уже выбраны четыре сети" : count ? "Добавить к сравнению" : "История за 30 дней";
+    button.title = index >= 0 ? "Убрать с графика" : full ? "Уже выбраны четыре сети" : count ? "Добавить к сравнению" : "Показать историю";
   }
   if ($("isp-picker").open) providerOptions();
 }
@@ -547,20 +606,14 @@ const ooniShare = (d) => (d.anomaly + d.confirmed) / d.measurements;
 let redrawHistory;
 if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => redrawHistory?.()).observe($("history"));
 
-function renderHistory(series, status) {
+function renderHistory(series, days, status) {
   const svg = $("history");
-  const today = new Date();
-  const days = [];
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i));
-    days.push(d.toISOString().slice(0, 10));
-  }
   const label = state.target === WHITELIST ? "белые списки" : "блокировки";
   $("history-error").hidden = !status.error;
   $("compare-metric").hidden = series.length === 1;
   if (series.length > 1) {
     const comparison = compareHistory(series, days, state.source);
-    renderComparison(comparison, status, label);
+    renderComparison(comparison, days.length, status, label);
     showHistory(svg, days, comparison.sampled, new Map(), comparison.lines);
     return;
   }
@@ -583,9 +636,9 @@ function renderHistory(series, status) {
   }
   $("history-legend").innerHTML = legend.join("");
   const notes = [];
-  if (sampled.length) notes.push(`Дней с данными · ${sampled.length} из 30.`);
+  if (sampled.length) notes.push(`Дней с данными · ${sampled.length} из ${days.length}.`);
   else if (status.loading) notes.push("Загружаем историю…");
-  else if (!status.error) notes.push(`За 30 дней нет доступных замеров${data.asn ? " для этой сети" : ""}.`);
+  else if (!status.error) notes.push(`За выбранный период нет доступных замеров${data.asn ? " для этой сети" : ""}.`);
   if (theirs.length) {
     const confirmed = theirs.reduce((sum, d) => sum + d.confirmed, 0);
     notes.push(`Подтверждённых блокировок OONI · ${num(confirmed)}. Линия учитывает дни с 5 и более замерами. Аномалия сама по себе не доказывает блокировку.`);
@@ -620,7 +673,7 @@ function seriesKey(index) {
   return `<svg class="series-key tone-${index}" width="22" height="12" aria-hidden="true"><path class="trace-line" d="M0 6h22"/>${pointShape(index, 11, 6)}</svg>`;
 }
 
-function renderComparison({ source, both, lines, sampled, common }, status, label) {
+function renderComparison({ source, both, lines, sampled, common }, length, status, label) {
   chartSource = source;
   $("history-sources").hidden = !both;
   $("metric-label").textContent = !sampled.length ? "" : source === "ooni" ? "OONI · аномалии и блокировки" : `Detour · ${label}`;
@@ -650,10 +703,10 @@ function renderComparison({ source, both, lines, sampled, common }, status, labe
   }
   const notes = [];
   if (sampled.length) {
-    notes.push(`Дней с замерами у всех сетей · ${common} из 30. Пропуски означают отсутствие данных.`);
+    notes.push(`Дней с замерами у всех сетей · ${common} из ${length}. Пропуски означают отсутствие данных.`);
     if (source === "ooni") notes.push("Учитываются дни с 5 и более замерами. Аномалия сама по себе не доказывает блокировку.");
   } else if (status.loading) notes.push("Загружаем историю…");
-  else if (!status.error) notes.push("За 30 дней нет данных для выбранных сетей.");
+  else if (!status.error) notes.push("За выбранный период нет данных для этих сетей.");
   if (state.region || state.net) notes.push("Для данных OONI выберите всю страну и любое подключение.");
   else if (status.ooniUnavailable) notes.push("Данные OONI временно недоступны.");
   $("history-note").textContent = notes.join(" ");
@@ -696,18 +749,27 @@ function drawHistory(svg, days, byDay, lines) {
   const iw = W - m.l - m.r;
   const ih = H - m.t - m.b;
   const step = iw / days.length;
-  const bw = Math.max(2, step - 2);
+  const center = (i) => m.l + (i + 0.5) * step;
+  const bw = Math.min(48, Math.max(2, step - 2));
   const y = (v) => m.t + ih * (1 - v);
   let out = "";
   for (const v of comparing ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]) {
     out += `<line class="${v === 0 ? "baseline" : "gridline"}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>`;
     out += `<text class="tick" x="${m.l - 5}" y="${y(v) + 3}" text-anchor="end">${v * 100}%</text>`;
   }
+  // Keep the first and last dates visible even for short periods on narrow screens.
+  const minDaysBetweenLabels = Math.ceil(54 / step);
+  const intervals = Math.min(6, Math.floor((days.length - 1) / minDaysBetweenLabels));
+  for (let tick = 0; tick <= intervals; tick++) {
+    const i = intervals ? Math.round(tick * (days.length - 1) / intervals) : 0;
+    const x = Math.min(W - 20, center(i));
+    out += `<text class="tick" x="${x}" y="${H - 6}" text-anchor="middle">${fmtDate(days[i]).slice(0, 5)}</text>`;
+  }
   days.forEach((day, i) => {
-    const x = m.l + i * step + 1;
+    const x = center(i) - bw / 2;
     const d = byDay.get(day);
     if (d || lines.some((line) => line.points.has(day))) {
-      out += `<rect class="hit" data-day="${day}" x="${x - 1}" y="${m.t}" width="${step}" height="${ih}"/>`;
+      out += `<rect class="hit" data-day="${day}" x="${m.l + i * step}" y="${m.t}" width="${step}" height="${ih}"/>`;
     }
     if (d?.blocked === 0) {
       out += `<path class="bar zero" d="M${x},${y(0)}h${bw}"/>`;
@@ -717,11 +779,6 @@ function drawHistory(svg, days, byDay, lines) {
       const r = Math.min(4, h / 2, bw / 2);
       const top = y(0) - h;
       out += `<path class="bar" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z"/>`;
-    }
-    // A date every 7 days, counted from today so the last bar is always labelled.
-    if ((days.length - 1 - i) % 7 === 0) {
-      const last = i === days.length - 1;
-      out += `<text class="tick" x="${last ? W - 1 : x + bw / 2}" y="${H - 6}" text-anchor="${last ? "end" : "middle"}">${day.slice(8, 10)}.${day.slice(5, 7)}</text>`;
     }
   });
   // Each gap starts a new path segment. A single measured day still has a visible marker.
@@ -735,7 +792,7 @@ function drawHistory(svg, days, byDay, lines) {
         open = false;
         return;
       }
-      const cx = (m.l + (i + 0.5) * step).toFixed(2);
+      const cx = center(i).toFixed(2);
       const cy = y(comparing ? row.share : ooniShare(row)).toFixed(2);
       path += `${open ? "L" : "M"}${cx},${cy} `;
       open = true;
@@ -973,6 +1030,7 @@ function selectTarget() {
 
 async function refresh() {
   const id = ++revision;
+  const dates = syncPeriod();
   const { target, region, days, net, layer, asns, source } = state;
   const filters = { days, net };
   const historyFilters = (asns.length ? asns : [null]).map((asn) => historyParams({ target, region, net, asn }));
@@ -983,7 +1041,8 @@ async function refresh() {
   const sameMap = sameFilters && target === shown.target;
   const sameDetails = sameList && sameMap;
   const sameScope = target === shown.target && region === shown.region && net === shown.net && interval === shown.interval;
-  const sameHistory = sameScope && asns === shown.asns && source === shown.source && !shown.historyError;
+  const sameHistory = sameScope && asns === shown.asns && source === shown.source && !shown.historyError
+    && state.from === shown.from && state.to === shown.to;
   const offline = shown.offline && shown.interval === interval;
   const get = (path, params) => offline ? null : api(API_BASE, path, params);
   writeUrl();
@@ -991,7 +1050,7 @@ async function refresh() {
   hideTip();
   layout.setAttribute("aria-busy", "true");
   $("provider-history").setAttribute("aria-busy", String(!sameHistory));
-  if (!sameHistory) $("history-table").open = false;
+  if (!sameScope || asns !== shown.asns) $("history-table").open = false;
   try {
     let live, networks, ooni;
     let expected = [];
@@ -1021,7 +1080,7 @@ async function refresh() {
           ooni: ooniSeries(ooni, filter, listed && !missing ? networks : null),
         };
       });
-      renderHistory(series, { loading: preview, error, ooniUnavailable: Boolean(ooni?.error) });
+      renderHistory(series, dates, { loading: preview, error, ooniUnavailable: Boolean(ooni?.error) });
       $("provider-history").setAttribute("aria-busy", "false");
       return error;
     }
