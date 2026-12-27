@@ -205,6 +205,8 @@ Wrangler и GitHub Pages делают это автоматически. При 
 Карта и открытые данные доступны даже при сбое сервера Detour. Страница проверки использует валидатор и классификатор сборщика.
 Для обновления внешних данных выполните `node site/tools/fetch-external.mjs` из корня проекта.
 Публикуйте `data/external.json` вместе с файлами `data/history/` из той же сборки.
+При изменениях интерфейса Pages может взять полную выгрузку за текущие сутки по UTC.
+Ежедневные и ручные запуски обновляют данные. Если запросы к OONI завершились ошибкой или нет файлов истории, на сайте остаётся предыдущая версия.
 
 Свой экземпляр: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (id — в `wrangler.jsonc`),
 `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

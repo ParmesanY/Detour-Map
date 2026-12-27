@@ -205,6 +205,8 @@ Wrangler and GitHub Pages do this automatically. The build bundles `site/app.js`
 The map and public data remain usable when the collector is unreachable. The check page shares its validator and classifier with the collector.
 To refresh external data, run `node site/tools/fetch-external.mjs` at the repository root.
 Publish `data/external.json` with the matching files under `data/history/`.
+For interface-only pushes, Pages can reuse a complete snapshot from the same UTC day.
+Daily and manual runs fetch new data. If OONI queries fail or history files are missing, the previous site stays live.
 
 Deploying your own instance: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (put the id into
 `wrangler.jsonc`), `npx wrangler d1 migrations apply detour-map --remote`, `npx wrangler deploy`.

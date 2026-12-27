@@ -1,6 +1,5 @@
 # Repository setting needed once: Settings > Pages > Source: GitHub Actions.
-# The GitHub Pages mirror of the map: site/public plus data/external.json rebuilt from OONI, the RKN register
-# (antifilter) and spec/events.json. Runs on every push to main that touches the site or the specs, and daily.
+# Rebuild the map on pushes. Scheduled and manual runs always refresh the public data.
 name: Pages
 
 on:
@@ -20,6 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -33,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -43,11 +45,33 @@ jobs:
           npm ci --prefix collector
           npm run test:check --prefix collector
           node --test site/test/history.test.mjs
+      - name: Reuse today's complete data for interface changes
+        if: github.event_name == 'push'
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          today=$(date -u +%F)
+          while read -r run sha; do
+            git merge-base --is-ancestor "$sha" HEAD || continue
+            git diff --quiet "$sha" HEAD -- spec site/public/history.js site/tools/{fetch-external.mjs,ooni-history.mjs,ne-region-codes.json} || continue
+            dir="$RUNNER_TEMP/map-$run"
+            gh run download "$run" -n github-pages -D "$dir" || continue
+            tar -xf "$dir/artifact.tar" -C "$dir" ./data || continue
+            node site/tools/check-data.mjs "$dir/data" "$today" || continue
+            cp -R "$dir/data/." site/public/data/
+            echo "Reused data from run $run"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+            break
+          done < <(gh run list --workflow pages.yml --branch main --status success --limit 5 --created ">=$today" --json databaseId,headSha --jq '.[] | [.databaseId,.headSha] | @tsv')
       - name: Fetch other sources
+        if: steps.snapshot.outputs.reused != 'true'
         run: node site/tools/fetch-external.mjs
         env:
           # Optional: Cloudflare Radar is skipped without it (an API token with Account → Radar → Read).
           CLOUDFLARE_RADAR_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_TOKEN }}
+      - name: Check provider data before replacing the live map
+        run: node site/tools/check-data.mjs site/public/data
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
