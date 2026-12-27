@@ -196,12 +196,13 @@ npm run db:migrate:local
 npm run seed:local     # выдуманные числа, только локальная база
 npm run dev            # http://localhost:8787
 npm test               # vitest в workerd на локальной D1
-npm run test:check     # сборка и проверка страницы /check/ без сетевых замеров
+npm run test:check     # сборка карты и проверка страницы /check/ без сетевых замеров
 node --test ../site/test/history.test.mjs  # фильтры истории и сводки OONI
 ```
 
 Для статического хостинга выполните `npm run build:check` из `collector` перед публикацией `site/public`.
-Wrangler и GitHub Pages делают это автоматически. Сборка использует валидатор и классификатор сборщика.
+Wrangler и GitHub Pages делают это автоматически. При сборке в `site/app.js` включаются список целей и границы регионов.
+Карта и открытые данные доступны даже при сбое сервера Detour. Страница проверки использует валидатор и классификатор сборщика.
 Для обновления внешних данных выполните `node site/tools/fetch-external.mjs` из корня проекта.
 Публикуйте `data/external.json` вместе с файлами `data/history/` из той же сборки.
 

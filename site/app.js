@@ -1,8 +1,9 @@
-// Detour Map front end: no dependencies. On the main site everything comes from the same origin (/v1 API,
-// regions.json); the GitHub Pages mirror asks the collector for /v1 and carries the rest itself.
-
-import { API_BASE, ON_PAGES } from "./api.js";
-import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./history.js";
+// Bundle the catalog and geometry so the map starts even when the collector is unreachable.
+import { TARGETS, WHITELIST_TARGET as WHITELIST } from "../collector/src/targets.ts";
+import geo from "./public/regions.json";
+import { API_BASE, ON_PAGES } from "./public/api.js";
+import { api, fetchJson } from "./data.js";
+import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
 
 const PAGES = "https://parmesany.github.io/Detour-Map/";
 
@@ -15,7 +16,8 @@ const METHODS = {
   throttle: "Замедление",
 };
 const GROUPS = { site: "Сервисы", hosting: "Хостинги (VPN-серверы)", ip: "Адреса", special: "Режим сети" };
-const WHITELIST = "_whitelist";
+const targets = TARGETS.filter((t) => t.kind !== "control");
+targets.push({ id: WHITELIST, name: "Белые списки", kind: "special" });
 const HELP_MAP = '<a data-check href="check/#how">Помочь карте</a>';
 /** Upper bounds of the blocked-share classes c0..c3; c4 is the rest. */
 const BINS = [0.1, 0.3, 0.6, 0.9];
@@ -40,8 +42,7 @@ const state = { target: "youtube", days: "1", net: "", region: null, layer: "aut
 const narrow = matchMedia("(max-width: 820px)");
 /** What the map shows right now: the chosen layer, or outages when ours has nothing for this target. */
 let mapMode = "blocks";
-let targets = [];
-let regionShapes = new Map();
+const regionShapes = new Map();
 let regionData = new Map();
 
 // ---- URL state ------------------------------------------------------------------------------------
@@ -65,15 +66,6 @@ function writeUrl() {
   if (state.asn) p.set("asn", state.asn);
   if (state.layer !== "auto") p.set("layer", state.layer);
   history.replaceState(null, "", `?${p}`);
-}
-
-// ---- API ------------------------------------------------------------------------------------------
-
-async function api(path, params = {}) {
-  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== ""));
-  const res = await fetch(`${API_BASE}/v1/${path}?${q}`);
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-  return res.json();
 }
 
 // ---- Tooltip --------------------------------------------------------------------------------------
@@ -114,7 +106,6 @@ function statRows(s) {
 function initControls() {
   $("targets").open = !narrow.matches;
   narrow.addEventListener("change", () => ($("targets").open = !narrow.matches));
-  document.querySelector('[data-value="outages"]').disabled = !external?.ioda?.regions;
   for (const seg of document.querySelectorAll(".seg")) {
     const name = seg.dataset.name;
     for (const b of seg.querySelectorAll("button")) {
@@ -132,11 +123,16 @@ function initControls() {
       if (code) selectRegion(state.region === code ? null : code);
     });
   }
-  $("retry").addEventListener("click", refresh);
+  $("retry").addEventListener("click", () => {
+    shown = {};
+    if (!external) externalTask = loadExternal();
+    refresh();
+  });
   initProviderPicker();
 }
 
 function syncControls() {
+  document.querySelector('[data-value="outages"]').disabled = !external?.ioda?.regions;
   for (const a of document.querySelectorAll("a[data-check]")) a.search = location.search;
   $("region").value = state.region ?? "";
   $("current-target").textContent = targetName(state.target);
@@ -192,8 +188,8 @@ function renderTargets(summary) {
       li.title = s
         ? `${t.name} · с блокировкой ${pct(s.blocked)} · замеров ${num(s.probes)}`
         : o
-          ? `${t.name}: наших данных мало; по OONI за 7 дней аномалии в ${pct(o.share)} из ${num(o.measurements)} замеров`
-          : `${t.name}: мало данных`;
+          ? `${t.name} · OONI за 7 дней · аномалии в ${pct(o.share)} из ${num(o.measurements)} замеров`
+          : `${t.name} · нет данных`;
       const pick = () => {
         state.target = t.id;
         if (narrow.matches) {
@@ -230,8 +226,7 @@ function applyMeters() {
 
 // ---- Map ------------------------------------------------------------------------------------------
 
-async function initMap() {
-  const geo = await (await fetch("regions.json")).json();
+function initMap() {
   const svg = $("map");
   svg.setAttribute("viewBox", `0 0 ${geo.width} ${geo.height}`);
   const ns = "http://www.w3.org/2000/svg";
@@ -258,7 +253,7 @@ async function initMap() {
       return showTip(`<b>${esc(shape.name)}</b>${rows}`, e);
     }
     const s = regionData.get(code);
-    showTip(`<b>${esc(shape.name)}</b>${s ? statRows(s) : '<div class="row"><span>Мало данных</span><span></span></div>'}`, e);
+    showTip(`<b>${esc(shape.name)}</b>${s ? statRows(s) : '<div class="row"><span>Нет данных</span><span></span></div>'}`, e);
   });
   svg.addEventListener("pointerleave", hideTip);
 }
@@ -290,7 +285,7 @@ function renderOutages(auto) {
   renderLegend("outages");
   const name = targetName(state.target);
   const why = auto
-    ? `По ${esc(name)} пока мало замеров. ${HELP_MAP} · `
+    ? `Нет данных Detour по ${esc(name)}. ${HELP_MAP} · `
     : "";
   $("map-note").innerHTML =
     `${why}${link(external.ioda.url, "IODA")} отслеживает доступность сети в регионе в целом. Отключения мобильного интернета видны не всегда.` +
@@ -341,7 +336,7 @@ function renderMap(map) {
     ? rows
         .map((r) => `<tr><td>${regionButton(r.region)}</td><td class="num">${r.probes}</td><td class="num">${pct(r.blocked)}</td><td class="method">${esc(methodName(r.main))}</td></tr>`)
         .join("")
-    : `<tr class="empty"><td colspan="4">Нет регионов с достаточным числом замеров за сутки</td></tr>`;
+    : `<tr class="empty"><td colspan="4">Нет доступных замеров по регионам</td></tr>`;
 }
 
 function selectRegion(code) {
@@ -379,7 +374,7 @@ function renderRegion(country) {
   }
   const s = code ? regionData.get(code) : country;
   stats.innerHTML =
-    (s ? stat(state.target === WHITELIST ? "Белые списки" : "С блокировкой", pct(s.blocked)) : "<span>Мало замеров в регионе</span>") +
+    (s ? stat(state.target === WHITELIST ? "Белые списки" : "С блокировкой", pct(s.blocked)) : "<span>Нет данных по региону</span>") +
     (code && country ? stat("По стране", pct(country.blocked)) : "") +
     (s ? stat("Замеры", num(s.probes)) : "") +
     (s?.sample_days && state.days !== "1" ? stat("Дней с данными", `${s.sample_days} из ${state.days}`) : "") +
@@ -406,7 +401,7 @@ function renderIsps(data) {
           </tr>`,
         )
         .join("")
-    : `<tr class="empty"><td colspan="4">У Detour пока мало замеров за выбранный период</td></tr>`;
+    : `<tr class="empty"><td colspan="4">Нет доступных замеров Detour за выбранный период</td></tr>`;
   // OONI knows ISPs but not regions: its rows only for the whole country, under their own heading.
   const o = ooniOf(state.target);
   if (o && o.raw.asns?.length) {
@@ -467,8 +462,10 @@ function initProviderPicker() {
     $("provider-history").scrollIntoView({ block: "nearest" });
   }
   picker.addEventListener("toggle", () => {
-    if (!picker.open) return;
-    search.value = "";
+    if (!picker.open) {
+      search.value = "";
+      return;
+    }
     providerOptions();
     search.focus();
   });
@@ -511,33 +508,15 @@ let historyFile;
 async function loadNetworks(target, asn) {
   if (historyFile?.target === target && historyFile.data[asn]) return historyFile.data;
   const url = new URL(`history/${encodeURIComponent(target)}.json`, externalUrl);
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) return null;
-  const data = await response.json();
+  const data = await fetchJson(url, 10000);
   if (!Array.isArray(data?.[asn])) return null;
   historyFile = { target, data };
   return data;
 }
 
-async function loadHistory(filters, ooni) {
-  const { asn, target } = filters;
-  const perIsp = asn && ooni?.history_asns?.includes(asn);
-  const [ours, networks] = await Promise.all([
-    api("history", filters).catch(() => null),
-    perIsp ? loadNetworks(target, asn).catch(() => null) : null,
-  ]);
-  const valid = matchesHistory(ours, filters);
-  return {
-    days: valid ? ours.days : [],
-    ooni: ooniSeries(ooni, filters, networks),
-    error: !valid || Boolean(perIsp && !networks),
-    ooniUnavailable: Boolean(ooni?.error),
-  };
-}
-
 const ooniShare = (d) => (d.anomaly + d.confirmed) / d.measurements;
 let redrawHistory;
-new ResizeObserver(() => redrawHistory?.()).observe($("history"));
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => redrawHistory?.()).observe($("history"));
 
 function renderHistory(data) {
   const svg = $("history");
@@ -553,7 +532,6 @@ function renderHistory(data) {
   const label = state.target === WHITELIST ? "белые списки" : "блокировки";
   $("history-error").hidden = !data.error;
   $("history-table").hidden = !sampled.length;
-  $("history-table").open = false;
   svg.toggleAttribute("hidden", !sampled.length);
   const legend = [];
   const ours = days.map((day) => byDay.get(day)).filter(Boolean);
@@ -571,7 +549,8 @@ function renderHistory(data) {
   $("history-legend").innerHTML = legend.join("");
   const notes = [];
   if (sampled.length) notes.push(`Дней с данными · ${sampled.length} из 30.`);
-  else if (!data.error) notes.push(`За 30 дней ${state.asn ? "у этой сети " : ""}мало замеров для публикации.`);
+  else if (data.loading) notes.push("Загружаем историю…");
+  else if (!data.error) notes.push(`За 30 дней нет доступных замеров${state.asn ? " для этой сети" : ""}.`);
   if (theirs.length) {
     const confirmed = theirs.reduce((sum, d) => sum + d.confirmed, 0);
     notes.push(`Подтверждённых блокировок OONI · ${num(confirmed)}. Линия учитывает дни с 5 и более замерами. Аномалия сама по себе не доказывает блокировку.`);
@@ -671,8 +650,9 @@ function drawHistory(svg, days, byDay, ooniByDay) {
 
 // ---- Other sources --------------------------------------------------------------------------------
 
-let external = null;
+let external;
 let externalUrl;
+let externalTask;
 
 /** data/external.json: rebuilt daily on the Pages mirror; the main site takes that fresh copy and falls back to its own. */
 async function loadExternal() {
@@ -680,11 +660,9 @@ async function loadExternal() {
   const urls = local ? ["data/external.json"] : [`${PAGES}data/external.json`, "data/external.json"];
   for (const url of urls) {
     try {
-      const res = await fetch(url, { cache: "no-cache" });
-      if (res.ok) {
-        externalUrl = res.url;
-        return await res.json();
-      }
+      const data = await fetchJson(url, 6000, "no-cache");
+      externalUrl = new URL(url, location.href);
+      return data;
     } catch {
       // next one
     }
@@ -854,16 +832,30 @@ function renderTransports(data) {
   }
   $("vpn-rows").innerHTML = rows.length
     ? rows.join("")
-    : `<tr class="empty"><td colspan="5">Пока нет протоколов с достаточным числом замеров за сутки</td></tr>`;
+    : `<tr class="empty"><td colspan="5">Нет доступных замеров протоколов за выбранный период</td></tr>`;
 }
 
 let shown = {};
 let revision = 0;
 
+function warn(message) {
+  if ($("load-message")) $("load-message").textContent = message;
+  $("load-error").hidden = !message;
+}
+
+function selectTarget() {
+  for (const item of $("target-list").querySelectorAll("[role=option]")) {
+    const selected = item.dataset.id === state.target;
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+  }
+}
+
 async function refresh() {
   const id = ++revision;
   const { target, region, days, net, layer, asn } = state;
   const filters = { days, net };
+  const historyFilter = historyParams(state);
   // The collector rebuilds aggregates every quarter hour, including at the UTC day boundary.
   const interval = Math.floor(Date.now() / (15 * 60_000));
   const sameFilters = days === shown.days && net === shown.net && interval === shown.interval;
@@ -872,51 +864,89 @@ async function refresh() {
   const sameDetails = sameList && sameMap;
   const sameScope = target === shown.target && region === shown.region && net === shown.net && interval === shown.interval;
   const sameHistory = sameScope && asn === shown.asn && !shown.historyError;
-  const ooni = region || net ? null : external?.ooni?.targets?.[target];
+  const offline = shown.offline && shown.interval === interval;
+  const get = (path, params) => offline ? null : api(API_BASE, path, params);
   writeUrl();
   syncControls();
   hideTip();
-  $("load-error").hidden = true;
   layout.setAttribute("aria-busy", "true");
   $("provider-history").setAttribute("aria-busy", String(!sameHistory));
+  if (!sameHistory) $("history-table").open = false;
   try {
-    const [country, local, map, isps, history, vpn, monthly] = await Promise.all([
-      sameFilters ? shown.country : api("summary", filters),
-      region && !sameList ? api("summary", { ...filters, region }) : null,
-      sameMap ? shown.map : api("map", { target, ...filters }),
-      sameDetails ? null : api("isps", { target, region, ...filters }),
-      sameHistory ? null : loadHistory(historyParams(state), ooni),
-      sameFilters ? null : api("transport-isps", filters).catch(() => null),
-      sameScope || days === "30" ? null : api("isps", { target, region, net, days: 30 }).catch(() => null),
-    ]);
-    // A slow response for an earlier selection must never overwrite the new one.
-    if (id !== revision) return;
-    if (!sameList) renderTargets(local ?? country);
-    for (const item of $("target-list").querySelectorAll("[role=option]")) {
-      const selected = item.dataset.id === target;
-      item.setAttribute("aria-selected", String(selected));
-      item.tabIndex = selected ? 0 : -1;
+    let live, networks, ooni, perIsp;
+    const collector = Promise.all([
+      sameFilters ? shown.country : get("summary", filters),
+      sameList ? shown.local : region ? get("summary", { ...filters, region }) : null,
+      sameMap ? shown.map : get("map", { target, ...filters }),
+      sameDetails ? shown.isps : get("isps", { target, region, ...filters }),
+      sameHistory ? shown.history : get("history", historyFilter),
+      sameFilters ? shown.vpn : get("transport-isps", filters),
+      days === "30" ? null : sameScope ? shown.monthly : get("isps", { target, region, net, days: 30 }),
+    ]).then((rows) => { live = rows; });
+
+    function display(preview) {
+      const [country, local, map, isps, history, vpn, monthly] = live ?? [];
+      const unavailable = live?.every((result) => !result);
+      const partial = !country || !map || !isps || !vpn || (region && !local) || (days !== "30" && !monthly);
+      if (!sameList) renderTargets(local ?? country ?? { targets: [] });
+      selectTarget();
+      if (!sameMap) regionData = new Map((map?.regions ?? []).map((r) => [r.region, r]));
+      if (!sameMap || layer !== shown.layer || (mapMode === "blocks" && !regionData.size)) renderLayer(map ?? { regions: [] });
+      renderRegion(country?.targets.find((t) => t.target === target));
+      if (!sameDetails) {
+        const scope = `${targetName(target)} · ${region ? regionName(region) : "вся страна"}`;
+        $("isps-sub").textContent = scope;
+        $("history-sub").textContent = scope + (net === "home" ? " · домашнее" : net === "mobile" ? " · мобильное" : "");
+        renderIsps(isps ?? { isps: [] });
+        if (!sameScope || days === "30") providers = providerList((monthly ?? isps)?.isps ?? [], ooni, external?.ooni?.asn_names, asn);
+      }
+      const valid = matchesHistory(history, historyFilter);
+      const historyError = !sameHistory && !preview && ((!unavailable && !valid) || Boolean(perIsp && !networks));
+      if (!sameHistory) {
+        renderHistory({
+          days: valid ? history.days : [],
+          ooni: ooniSeries(ooni, historyFilter, networks),
+          loading: preview,
+          error: historyError,
+          ooniUnavailable: Boolean(ooni?.error),
+        });
+        $("provider-history").setAttribute("aria-busy", "false");
+      }
+      syncProvider();
+      if (target !== shown.target && external !== undefined) renderExternal();
+      if (!sameFilters) renderTransports(vpn);
+      applyMeters();
+      syncControls();
+      if (preview) return;
+      shown = { ...state, interval, country, local, map, isps, history, vpn, monthly: days === "30" ? isps : monthly,
+        offline: unavailable, historyError };
+      warn(!external && unavailable ? "Не удалось загрузить данные карты."
+        : !external ? "Другие источники временно недоступны."
+        : unavailable ? "Замеры Detour временно недоступны. Показываем данные открытых источников."
+        : partial ? "Часть замеров Detour временно недоступна." : "");
     }
-    if (!sameMap) regionData = new Map(map.regions.map((r) => [r.region, r]));
-    if (!sameMap || layer !== shown.layer || (mapMode === "blocks" && !map.regions.length)) renderLayer(map);
-    renderRegion(country.targets.find((t) => t.target === target));
-    if (!sameDetails) {
-      const scope = `${targetName(target)} · ${region ? regionName(region) : "вся страна"}`;
-      $("isps-sub").textContent = scope;
-      $("history-sub").textContent = scope + (net === "home" ? " · домашнее" : net === "mobile" ? " · мобильное" : "");
-      renderIsps(isps);
-      if (!sameScope || days === "30") providers = providerList((monthly ?? isps).isps, ooni, external?.ooni?.asn_names, asn);
+
+    // Only the first load needs a preview. Neither source should block the other.
+    const snapshot = externalTask.then(async (data) => {
+      if (id !== revision) return;
+      external = data;
+      ooni = region || net ? null : external?.ooni?.targets?.[target];
+      perIsp = asn && ooni?.history_asns?.includes(asn);
+      if (perIsp && !sameHistory) {
+        if (!shown.target && !live) display(true);
+        networks = await loadNetworks(target, asn).catch(() => null);
+      }
+    });
+    if (!shown.target) {
+      await Promise.race([collector, snapshot]);
+      if (id !== revision) return;
+      if (external || live?.some(Boolean)) display(true);
     }
-    if (!sameHistory) renderHistory(history);
-    syncProvider();
-    if (target !== shown.target) renderExternal();
-    if (!sameFilters) renderTransports(vpn);
-    applyMeters();
-    shown = { ...state, interval, country, map, historyError: history?.error };
-    syncControls();
+    await Promise.all([collector, snapshot]);
+    if (id === revision) display(false);
   } catch (error) {
     if (id !== revision) return;
-    $("load-error").hidden = false;
+    warn("Не удалось обновить карту.");
     console.error(error);
   } finally {
     if (id === revision) {
@@ -927,20 +957,24 @@ async function refresh() {
 }
 
 async function main() {
-  const [list, , ext] = await Promise.all([api("targets"), initMap(), loadExternal()]);
-  targets = list.targets.filter((t) => t.kind !== "control");
-  targets.push({ id: WHITELIST, name: "Белые списки", kind: "special" });
-  external = ext;
+  initMap();
   readUrl();
   if (!targets.some((t) => t.id === state.target)) state.target = "youtube";
   initControls();
+  renderTargets({ targets: [] });
+  selectTarget();
+  $("target-name").textContent = targetName(state.target);
+  $("map-sub").textContent = "Загружаем данные…";
+  $("startup")?.remove();
+  externalTask = loadExternal();
   await refresh();
-  if (state.asn) $("provider-history").scrollIntoView({ block: "start" });
+  if (state.asn && revision === 1) $("provider-history").scrollIntoView({ block: "start" });
 }
 
 main().catch((error) => {
+  $("startup")?.remove();
   layout.setAttribute("aria-busy", "false");
-  $("load-error").hidden = false;
+  warn("Не удалось открыть карту.");
   $("retry").addEventListener("click", () => location.reload());
   console.error(error);
 });

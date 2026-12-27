@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script type="module" src="app.js?v=2"></script>
 </head>
 <body>
   <header class="top">
@@ -26,6 +26,10 @@
     <a class="cta" href="https://github.com/ParmesanY/Detour" rel="noopener" title="Открытый клиент для Windows: zapret для блоков по DNS и SNI, ваш VPN — по правилам для остального">Detour для Windows →</a>
   </header>
 
+  <p class="map-note" id="startup" role="status">
+    Загружаем карту… Если она не открылась, <a href="">обновите страницу</a>.
+    <noscript>Для работы карты включите JavaScript.</noscript>
+  </p>
   <main class="layout" aria-busy="true">
     <aside class="side">
       <section class="panel controls" aria-label="Фильтры">
@@ -61,7 +65,7 @@
     </aside>
 
     <section class="content">
-      <p class="map-note" id="load-error" role="alert" hidden>Не удалось обновить карту. <button class="link" id="retry">Повторить</button></p>
+      <p class="map-note" id="load-error" role="alert" hidden><span id="load-message">Не удалось обновить карту.</span> <button class="link" id="retry">Повторить</button></p>
       <section class="panel map-panel" aria-labelledby="map-title">
         <div class="panel-head">
           <h1 id="map-title" class="panel-title"><span id="target-name">…</span> <span class="hint" id="map-sub"></span></h1>

@@ -11,6 +11,16 @@ const base = {
 };
 const load = (fields) => review(JSON.stringify({ ...base, ...fields }));
 
+test("the map entry point includes its own regions, targets and history code", () => {
+  const read = (file) => readFileSync(new URL("../public/" + file, import.meta.url), "utf8");
+  const entry = read("index.html").match(/<script type="module" src="([^"?]+)/)[1];
+  const app = read(entry);
+  assert.doesNotMatch(app, /^import\b/m);
+  assert.match(app, /"YouTube"/);
+  assert.ok(app.includes(JSON.parse(read("regions.json")).regions[0].d));
+  assert.ok(app.includes("history-provider"));
+});
+
 test("browser requests are limited to known sites and omit cookies, referrer and cache", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () => ({ type: "opaque", status: 0 }));
   const { signal } = new AbortController();

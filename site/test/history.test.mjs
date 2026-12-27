@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { api, fetchJson } from "../data.js";
 import { groupHistory, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -7,6 +8,27 @@ const scope = { target: "youtube", region: null, net: "", asn: 12389 };
 const measurement = (day, asn, n, anomaly = 0, confirmed = 0) => ({
   measurement_start_day: day, probe_asn: asn, measurement_count: n, anomaly_count: anomaly,
   confirmed_count: confirmed, ok_count: n - anomaly - confirmed, failure_count: 0,
+});
+
+test("the API distinguishes an empty series from unavailable or malformed data", async (t) => {
+  const query = () => api("", "history", historyParams(scope));
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ days: [] }));
+  assert.deepEqual(await query(), { days: [] });
+  assert.equal(request.mock.calls[0].arguments[0], "/v1/history?target=youtube&asn=12389&days=30");
+  for (const response of [new Response("", { status: 503 }), new Response("bad json"), Response.json({ days: {} })]) {
+    request.mock.mockImplementation(async () => response);
+    assert.equal(await query(), null);
+  }
+  request.mock.mockImplementation(async () => { throw new Error("offline"); });
+  assert.equal(await query(), null);
+});
+
+test("a stalled JSON body also times out after the headers arrive", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_, { signal }) => ({
+    ok: true,
+    json: () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+  }));
+  await assert.rejects(fetchJson("data/external.json", 10), { name: "AbortError" });
 });
 
 test("parse numeric and AS-prefixed identifiers, rejecting invalid URL input", () => {

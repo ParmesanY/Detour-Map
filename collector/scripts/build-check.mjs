@@ -1,9 +1,10 @@
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["../site/check-model.js"],
+  entryPoints: { app: "../site/app.js", "check/model": "../site/check-model.js" },
   bundle: true,
   format: "esm",
+  target: "es2020",
   charset: "utf8",
-  outfile: "../site/public/check/model.js",
+  outdir: "../site/public",
 });

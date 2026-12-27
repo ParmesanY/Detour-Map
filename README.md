@@ -196,12 +196,13 @@ npm run db:migrate:local
 npm run seed:local     # invented numbers, local database only
 npm run dev            # http://localhost:8787
 npm test               # vitest in workerd against a local D1
-npm run test:check     # build and test /check/ without live network probes
+npm run test:check     # build the map and test /check/ without live network probes
 node --test ../site/test/history.test.mjs  # ISP filters and OONI aggregation
 ```
 
 For static hosting, run `npm run build:check` in `collector` before publishing `site/public`.
-Wrangler and GitHub Pages do this automatically. The build reuses the collector's validator and classifier.
+Wrangler and GitHub Pages do this automatically. The build bundles `site/app.js` with the target list and region shapes.
+The map and public data remain usable when the collector is unreachable. The check page shares its validator and classifier with the collector.
 To refresh external data, run `node site/tools/fetch-external.mjs` at the repository root.
 Publish `data/external.json` with the matching files under `data/history/`.
 

@@ -254,8 +254,9 @@ button:focus-visible, select:focus-visible, .target-list li:focus-visible, summa
 #isp-rows .link { display: block; width: 100%; overflow-wrap: anywhere; }
 #isp-rows .link:hover .asn { color: var(--accent); }
 :is(#region-rows, #isp-rows) tr:has([aria-pressed=true]) { background: var(--accent-soft); }
-main[aria-busy=true] :is(.region-stats, .target-list, .grid2) { opacity: 0.55; }
-main:has(#load-error:not([hidden])) .targets, #load-error:not([hidden]) ~ :not(.foot) { display: none; }
+#startup { max-width: 720px; margin: 24px auto; }
+#startup + main { display: none; }
+main[aria-busy=true] :is(.region-stats, .target-list) { opacity: 0.75; }
 
 .table-view { margin-top: 8px; border-top: 1px solid var(--line); padding: 8px 0 2px; overflow-x: auto; }
 .table-view summary { cursor: pointer; color: var(--ink-2); font: 12px var(--mono); }

@@ -7,7 +7,10 @@
   "observability": { "enabled": false },
   "build": {
     "command": "node scripts/build-check.mjs",
-    "watch_dir": ["src", "../site/check-model.js", "../spec/targets.json"]
+    "watch_dir": [
+      "src", "../spec/targets.json", "../site/app.js", "../site/data.js", "../site/check-model.js",
+      "../site/public/api.js", "../site/public/history.js", "../site/public/regions.json"
+    ]
   },
   // The map site (site/public) is served from the same origin; /v1/* always reaches the Worker.
   "assets": {
