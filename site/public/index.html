@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=7">
-  <script type="module" src="app.js?v=7"></script>
+  <link rel="stylesheet" href="style.css?v=8">
+  <script type="module" src="app.js?v=8"></script>
 </head>
 <body>
   <header class="top">
@@ -110,6 +110,7 @@
           </table>
           <div id="ranking" hidden>
             <button type="button" class="link" id="rank-period" aria-controls="history-period" title="Изменить период графика и рейтинга"></button>
+            <p class="history-note" id="rank-previous"></p>
             <div class="rank-filters">
               <select id="rank-scope" aria-label="Какие сети включить в рейтинг">
                 <option value="selected" id="rank-selected">На графике</option>
@@ -125,11 +126,12 @@
               <p class="history-note" id="rank-status" role="status"></p>
             </div>
             <div id="rank-scroll">
-              <table class="data" aria-label="Рейтинг провайдеров" aria-describedby="rank-metric">
+              <table class="data" aria-label="Рейтинг провайдеров" aria-describedby="rank-metric rank-previous">
                 <thead><tr>
                   <th scope="col" class="num" title="При равной доле выше сеть с большим числом замеров">№</th><th scope="col">Провайдер</th>
-                  <th scope="col" class="num">Дни</th><th scope="col" class="num">Замеры</th>
+                  <th scope="col" class="num">Дни<small class="rank-count">Замеры</small></th><th scope="col" class="num">Замеры</th>
                   <th scope="col" class="num" id="rank-share" aria-sort="ascending"><button type="button" class="link" id="rank-sort">Доля ↑</button></th>
+                  <th scope="col" class="num" title="Изменение в процентных пунктах к прошлому периоду" aria-label="Изменение в процентных пунктах">Изм., <span>п. п.</span></th>
                 </tr></thead>
                 <tbody id="rank-rows"></tbody>
               </table>

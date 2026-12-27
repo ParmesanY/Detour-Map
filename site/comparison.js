@@ -17,6 +17,11 @@ export function historyWindow({ period, from, to }, now = Date.now()) {
   return { period: preset, min, max, dates: dates.slice(-Number(preset)) };
 }
 
+// Shift the full UTC window before filtering out days without measurements.
+export function previousPeriod(dates) {
+  return dates.map((day) => new Date(Date.parse(day) - dates.length * 86400_000).toISOString().slice(0, 10));
+}
+
 export function selection(values) {
   const asns = new Set();
   for (const value of values) {
@@ -52,8 +57,7 @@ export function sourceLines(series, source, visible) {
   });
 }
 
-// Use the precision of the published Detour shares. For ties, show larger samples first.
-export function rankProviders(lines, descending = false, minDays = 1) {
+function measuredRows(lines, minDays) {
   const rows = [];
   for (const line of lines) {
     const asn = parseAsn(line.asn);
@@ -63,8 +67,19 @@ export function rankProviders(lines, descending = false, minDays = 1) {
     if (!Number.isSafeInteger(total) || total < days || !Number.isFinite(share) || share < 0 || share > 1) continue;
     rows.push({ asn, total, days, rate: Math.round(share * 1000) / 10 });
   }
+  return rows;
+}
+
+// Match by ASN at the displayed precision. Only the current sample determines rank.
+export function rankProviders(lines, descending = false, minDays = 1, previous = []) {
+  const before = new Map(measuredRows(previous, minDays).map((row) => [row.asn, row]));
+  const rows = measuredRows(lines, minDays);
   rows.sort((a, b) => (descending ? b.rate - a.rate : a.rate - b.rate) || b.total - a.total || a.asn - b.asn);
-  return rows.map((row, i) => ({ ...row, place: i + 1 }));
+  return rows.map((row, i) => {
+    const prior = before.get(row.asn);
+    const change = prior ? Math.round((row.rate - prior.rate) * 10) / 10 : null;
+    return { ...row, place: i + 1, prior, change };
+  });
 }
 
 // Use one method across all networks. Prefer wider coverage, then more days with data.
@@ -80,11 +95,15 @@ export function compareHistory(series, dates, preferred = "auto", commonOnly = f
   const preferOoni = theirs > ours || (theirs === ours && days(ooni) > days(detour));
   const source = both && preferred !== "auto" ? preferred : preferOoni ? "ooni" : "detour";
   const lines = source === "ooni" ? ooni : detour;
+  return { source, both, series, ...periodStats(series, source, dates, commonOnly, lines) };
+}
+
+export function periodStats(series, source, dates, commonOnly, lines = sourceLines(series, source, new Set(dates))) {
   const sampled = dates.filter((day) => lines.some((line) => line.points.has(day)));
   const shared = sampled.filter((day) => lines.every((line) => line.points.has(day)));
   // Keep the source fixed and recompute weighted totals on the same dates for every network.
   return {
-    source, both, hasData: sampled.length > 0, common: shared.length,
+    hasData: sampled.length > 0, common: shared.length,
     sampled: commonOnly ? shared : sampled,
     lines: commonOnly && shared.length < sampled.length ? sourceLines(series, source, new Set(shared)) : lines,
   };

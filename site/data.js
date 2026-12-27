@@ -30,23 +30,28 @@ export function api(base, path, params) {
   return pending.get(url);
 }
 
-// For periods ending today a single aggregate covers all networks. Earlier end dates
-// need daily rows from each published network, with at most four requests in flight.
+// Prefer one exact aggregate. Older collectors ignore "to", so only use their
+// daily series for windows fully covered by the published provider list.
 export async function detourRanking(base, scope, dates, current) {
   const { target, region, net, historyIsps, histories, isps } = scope;
   const from = dates[0], to = dates[dates.length - 1];
   const matches = (data) => data?.target === target && (data.region ?? null) === region;
   const covered = matches(historyIsps) && historyIsps.from <= from && historyIsps.to >= to;
-  if (covered && !historyIsps.isps.length) return [];
-  if (to === new Date().toISOString().slice(0, 10)) {
-    const exact = (data) => matches(data) && data.from === from && data.to === to;
-    const data = [isps, historyIsps].find(exact) ?? await api(base, "isps", { target, region, net, days: dates.length });
-    if (!exact(data) || data.isps.some((i) => i.sample_days > dates.length)) return null;
-    return data.isps.map((i) => ({ asn: i.asn, days: i.sample_days, total: i.probes, share: i.blocked }));
-  }
-  if (!covered) return null;
-  const asns = historyIsps.isps.map((i) => parseAsn(i.asn)).filter(Boolean);
+  const asns = covered ? historyIsps.isps.map((i) => parseAsn(i.asn)).filter(Boolean) : [];
+  if (covered && !asns.length) return [];
   const pending = asns.filter((asn) => !histories.has(asn));
+  const today = new Date().toISOString().slice(0, 10);
+  if (to === today || !covered || pending.length) {
+    const exact = (data) => matches(data) && data.from === from && data.to === to;
+    const data = [isps, historyIsps].find(exact) ?? await api(base, "isps", {
+      target, region, net, days: dates.length, to: to === today ? null : to,
+    });
+    if (exact(data)) {
+      if (data.isps.some((i) => i.sample_days > dates.length)) return null;
+      return data.isps.map((i) => ({ asn: i.asn, days: i.sample_days, total: i.probes, share: i.blocked }));
+    }
+    if (to === today || !covered) return null;
+  }
   async function load() {
     while (pending.length && current()) {
       const filter = historyParams({ target, region, net, asn: pending.pop() });
@@ -61,4 +66,15 @@ export async function detourRanking(base, scope, dates, current) {
   await Promise.all(Array.from({ length: Math.min(4, pending.length) }, load));
   if (asns.some((asn) => !histories.has(asn))) return null;
   return sourceLines(asns.map((asn) => histories.get(asn)), "detour", new Set(dates));
+}
+
+// For up to four selected networks we need daily rows to intersect shared days.
+export async function detourPeriod(base, scope, dates) {
+  const to = dates.at(-1);
+  const series = await Promise.all(scope.asns.map(async (asn) => {
+    const filter = { ...historyParams({ ...scope, asn }), days: dates.length, to };
+    const data = await api(base, "history", filter);
+    return matchesHistory(data, filter) && data.from === dates[0] && data.to === to ? data : null;
+  }));
+  return series.every(Boolean) ? series : null;
 }

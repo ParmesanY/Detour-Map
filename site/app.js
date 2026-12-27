@@ -2,8 +2,10 @@
 import { TARGETS, WHITELIST_TARGET as WHITELIST } from "../collector/src/targets.ts";
 import geo from "./public/regions.json";
 import { API_BASE, ON_PAGES } from "./public/api.js";
-import { api, detourRanking, fetchJson } from "./data.js";
-import { MAX_PROVIDERS, compareHistory, historyWindow, rankProviders, selection, sourceLines, toggleProvider } from "./comparison.js";
+import { api, detourPeriod, detourRanking, fetchJson } from "./data.js";
+import {
+  MAX_PROVIDERS, compareHistory, historyWindow, periodStats, previousPeriod, rankProviders, selection, sourceLines, toggleProvider,
+} from "./comparison.js";
 import { HISTORY_DAYS, historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
 
 const PAGES = "https://parmesany.github.io/Detour-Map/";
@@ -522,10 +524,18 @@ function syncRanking() {
   $("rank-full").checked = state.fullCoverage;
 }
 
+function changeCell({ prior, change }, days) {
+  if (!prior) return '<td class="num muted" aria-label="Нет данных для сравнения">—</td>';
+  const tone = change > 0 ? "increase" : change < 0 ? "decrease" : "";
+  const delta = (change > 0 ? "+" : change < 0 ? "−" : "") + num(Math.abs(change));
+  const detail = `Было ${num(prior.rate)}% · дней ${prior.days}/${days} · замеров ${num(prior.total)}`;
+  return `<td class="num ${tone}" title="${detail}" aria-label="${delta} п. п. · ${detail}">${delta}<small>с ${num(prior.rate)}%</small></td>`;
+}
+
 function renderRankRows() {
-  const { lines, source, days, selected } = shown.ranking;
+  const { lines, previous, range, source, days, selected } = shown.ranking;
   const full = !selected && state.fullCoverage;
-  const rows = rankProviders(lines, state.descending, full ? days : 1);
+  const rows = rankProviders(lines, state.descending, full ? days : 1, previous ?? []);
   const query = selected ? "" : $("rank-search").value.trim();
   const matches = query ? new Set(searchProviders(providers, query).map(([asn]) => asn)) : null;
   const visible = matches ? rows.filter((row) => matches.has(row.asn)) : rows;
@@ -535,6 +545,11 @@ function renderRankRows() {
   $("rank-sort").title = state.descending ? "Сначала меньшая доля" : "Сначала большая доля";
   $("rank-scroll").hidden = !visible.length;
   $("rank-scroll").scrollTop = 0;
+  let note = "";
+  if (!previous) note = "Данные за прошлый период недоступны.";
+  else if (state.commonOnly) note = `Общих дней · ${previous[0]?.points.size ?? 0} из ${days}.`;
+  else if (visible.some((r) => !r.prior)) note = full ? "Прочерк означает, что замеры были не каждый день." : "Прочерк означает отсутствие замеров.";
+  $("rank-previous").textContent = visible.length ? `Прошлый период · ${range}. ${note}`.trim() : "";
   const measured = lines.filter((line) => line.total > 0).length;
   let status = `Сетей · ${rows.length}`;
   if (selected) status = `С данными · ${rows.length} из ${lines.length}`;
@@ -546,12 +561,13 @@ function renderRankRows() {
     else status = "За этот период нет замеров для рейтинга.";
   } else if (!visible.length) status = "Нет совпадений. Введите название или номер сети.";
   $("rank-status").textContent = status;
-  $("rank-rows").innerHTML = visible.map(({ asn, place, rate, total, days: samples }) => `<tr>
-    <td class="num">${place}</td>
-    <td>${ispButton(asn, names.get(asn) || asnName(asn))}</td>
-    <td class="num">${samples}/${days}</td>
-    <td class="num">${num(total)}</td>
-    <td class="num">${num(rate)}%<span class="meter${source === "ooni" ? " ooni" : ""}"><i data-w="${rate}"></i></span></td>
+  $("rank-rows").innerHTML = visible.map((row) => `<tr>
+    <td class="num">${row.place}</td>
+    <td>${ispButton(row.asn, names.get(row.asn) || asnName(row.asn))}</td>
+    <td class="num">${row.days}/${days}<small class="rank-count">${num(row.total)}</small></td>
+    <td class="num">${num(row.total)}</td>
+    <td class="num">${num(row.rate)}%<span class="meter${source === "ooni" ? " ooni" : ""}"><i data-w="${row.rate}"></i></span></td>
+    ${changeCell(row, days)}
   </tr>`).join("");
   syncProvider();
   applyMeters();
@@ -566,10 +582,12 @@ function rankUnavailable() {
 
 async function loadRanking(dates, id, ooni) {
   const selected = state.rank === "selected";
+  const before = previousPeriod(dates);
   let source = "detour";
-  let lines;
+  let lines, series, previous;
   if (selected) {
     source = comparison.source;
+    series = comparison.series;
     const incomplete = shown.historyError && comparison.lines.some((line) => !line.total);
     if (!incomplete && !(source === "detour" && shown.offline)) lines = comparison.lines;
   } else {
@@ -585,7 +603,7 @@ async function loadRanking(dates, id, ooni) {
       const data = asns.length ? await loadNetworks(state.target, asns) : null;
       if (revision !== id) return;
       if (external && !ooni?.error && asns.every((asn) => Array.isArray(data?.[asn]))) {
-        const series = asns.map((asn) => ({ asn, ooni: ooniSeries(ooni, { asn }, data) }));
+        series = asns.map((asn) => ({ asn, ooni: ooniSeries(ooni, { asn }, data) }));
         lines = sourceLines(series, source, new Set(dates));
       } else lines = null;
     }
@@ -600,8 +618,21 @@ async function loadRanking(dates, id, ooni) {
   const partial = state.to === new Date().toISOString().slice(0, 10) ? " За сегодня данные неполные." : "";
   $("rank-metric").textContent = (state.commonOnly ? "На графике · только общие дни. " : "") + metric + partial;
   if (!lines) return rankUnavailable();
+  if (lines.some((line) => line.total)) {
+    if (source === "detour" && !selected) {
+      previous = await detourRanking(API_BASE, shown, before, () => revision === id);
+    } else {
+      if (source === "detour" && before[0] < $("history-from").min) {
+        series = await detourPeriod(API_BASE, shown, before);
+        if (revision !== id) return;
+      }
+      if (source === "ooni" && before[0] < (external.ooni.previous_since ?? external.ooni.history_since)) series = null;
+      if (series) previous = periodStats(series, source, before, state.commonOnly).lines;
+    }
+    if (revision !== id) return;
+  }
   $("ranking").setAttribute("aria-busy", "false");
-  shown.ranking = { source, lines, days: dates.length, selected };
+  shown.ranking = { source, lines, previous, range: dateRange(before), days: dates.length, selected };
   $("rank-search").disabled = !lines.length;
   $("rank-full").disabled = false;
   renderRankRows();
@@ -629,6 +660,11 @@ function changeDates() {
   refresh();
 }
 
+function dateRange(dates) {
+  const start = fmtDate(dates[0]);
+  return (dates.length === 1 ? start : `${start} — ${fmtDate(dates.at(-1))}`) + " UTC";
+}
+
 function syncPeriod() {
   const { period, min, max, dates } = historyWindow(state);
   const note = $("period-note");
@@ -644,8 +680,7 @@ function syncPeriod() {
     input.max = max;
     input.value = state[key];
   }
-  const start = fmtDate(state.from);
-  $("history-range").textContent = (state.from === state.to ? start : `${start} — ${fmtDate(state.to)}`) + " UTC";
+  $("history-range").textContent = dateRange(dates);
   return dates;
 }
 
@@ -1240,6 +1275,7 @@ async function refresh() {
     $("rank-full").disabled = true;
     if (!sameScope || state.rank !== shown.rank) $("rank-search").value = "";
     $("rank-metric").textContent = "";
+    $("rank-previous").textContent = "";
     $("rank-status").textContent = "Загружаем рейтинг…";
   }
   if (!ranking && (state.rank || shown.rank)) {

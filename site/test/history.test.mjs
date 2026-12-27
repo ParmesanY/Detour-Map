@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, detourRanking, fetchJson } from "../data.js";
-import { compareHistory, historyWindow, rankProviders, selection, sourceLines, toggleProvider } from "../comparison.js";
+import { api, detourPeriod, detourRanking, fetchJson } from "../data.js";
+import { compareHistory, historyWindow, periodStats, previousPeriod, rankProviders, selection, sourceLines, toggleProvider } from "../comparison.js";
 import { groupHistory, ooniDates, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -89,6 +89,16 @@ test("custom periods include both endpoints and fall back safely for expired or 
   }
 });
 
+test("the preceding UTC window has the same length and ends immediately before the first selected day", () => {
+  assert.deepEqual(previousPeriod(["2024-03-01"]), ["2024-02-29"]);
+  assert.deepEqual(previousPeriod(["2027-01-02", "2027-01-03"]), ["2026-12-31", "2027-01-01"]);
+  const { dates } = historyWindow({ period: "90" }, Date.parse("2026-12-27"));
+  const previous = previousPeriod(dates);
+  assert.equal(previous[0], "2026-07-01");
+  assert.equal(previous.at(-1), "2026-09-28");
+  assert.equal(new Set([...previous, ...dates]).size, 180);
+});
+
 test("changing dates recomputes source, weighted totals and common days from the same data", () => {
   const now = Date.parse("2026-12-24T11:00Z");
   const series = [12389, 8359].map((asn) => ({
@@ -115,8 +125,12 @@ test("changing dates recomputes source, weighted totals and common days from the
 
 test("weekly, national and per-provider totals use separate windows and sample floors", () => {
   const dates = ooniDates(new Date("2026-12-27T14:00:00Z"));
-  assert.deepEqual(dates, { since: "2026-12-20", until: "2026-12-27", history_since: "2026-09-29", history_until: "2026-12-28" });
+  assert.deepEqual(dates, { since: "2026-12-20", until: "2026-12-27", history_since: "2026-09-29",
+    history_until: "2026-12-28", previous_since: "2026-07-01" });
   const data = groupHistory([
+    measurement("2026-06-30", 12389, 15),
+    measurement("2026-07-01", 12389, 12, 1),
+    measurement("2026-07-02", 12389, 4),
     measurement("2026-09-28", 12389, 15),
     measurement("2026-09-29", 12389, 12, 4),
     measurement("2026-12-10", 12389, 8, 3, 1),
@@ -130,7 +144,10 @@ test("weekly, national and per-provider totals use separate windows and sample f
   assert.deepEqual([data.measurements, data.anomaly, data.confirmed], [20, 4, 0]);
   assert.deepEqual(data.asns.map((s) => [s.asn, s.measurements]), [[12389, 9], [8359, 6]]);
   assert.equal(data.days[2].measurements, 10);
+  assert.equal(data.days[0].day, dates.history_since);
   assert.deepEqual(data.providers[12389], [
+    { day: "2026-07-01", measurements: 12, anomaly: 1, confirmed: 0 },
+    { day: "2026-09-28", measurements: 15, anomaly: 0, confirmed: 0 },
     { day: "2026-09-29", measurements: 12, anomaly: 4, confirmed: 0 },
     { day: "2026-12-10", measurements: 8, anomaly: 3, confirmed: 1 },
     { day: "2026-12-21", measurements: 5, anomaly: 0, confirmed: 0 },
@@ -139,11 +156,12 @@ test("weekly, national and per-provider totals use separate windows and sample f
   assert.equal(data.providers[0], undefined);
 });
 
-test("rolling history equals a full 90-day import after corrections and expiry", () => {
+test("rolling history equals a full 180-day import after corrections and expiry", () => {
   const dates = ooniDates(new Date("2026-12-27T04:30:00Z"));
-  const older = [measurement("2026-09-29", 12389, 7), measurement("2026-12-19", 8359, 8)];
+  const older = [measurement("2026-07-01", 12389, 10), measurement("2026-09-28", 8359, 7),
+    measurement("2026-09-29", 12389, 7), measurement("2026-12-19", 8359, 8)];
   const previous = groupHistory([
-    measurement("2026-09-28", 1, 50), ...older, measurement("2026-12-20", 12389, 20),
+    measurement("2026-06-30", 1, 50), ...older, measurement("2026-12-20", 12389, 20),
     measurement("2026-12-24", 1, 8), measurement("2026-12-26", 8359, 5),
   ], ooniDates(new Date("2026-12-26T04:30:00Z")));
   const recent = [measurement("2026-12-20", 12389, 4), measurement("2026-12-26", 8359, 15, 2), measurement("2026-12-27", 31213, 6)];
@@ -279,7 +297,7 @@ test("rank all networks by weighted share in the selected window, optionally req
   };
   const series = [1, 2, 3, 4, 5].map((asn) => ({ asn, days: [], ooni: ooniSeries({}, { asn }, data) }));
   const lines = sourceLines(series, "ooni", new Set(dates));
-  assert.deepEqual(rankProviders(lines), [
+  assert.deepEqual(rankProviders(lines).map(({ prior, change, ...row }) => row), [
     { place: 1, asn: 2, days: 1, total: 8, rate: 0 },
     { place: 2, asn: 1, days: 2, total: 100, rate: 10 },
     { place: 3, asn: 5, days: 1, total: 10, rate: 10 },
@@ -291,6 +309,37 @@ test("rank all networks by weighted share in the selected window, optionally req
   const shared = compareHistory(series.slice(0, 3), dates, "ooni", true);
   assert.deepEqual(rankProviders(shared.lines).map((r) => r.rate), [0, 2.2, 16.7]);
   assert.deepEqual(rankProviders(compareHistory(series, dates, "ooni", true).lines), []);
+});
+
+test("changes follow the ASN through sorting, use percentage points and keep unmatched current networks", () => {
+  const sample = (asn, share, days = 2) => ({ asn, share, total: 100, days });
+  const current = [sample(1, 0), sample(2, 0.123), sample(3, 0.3), sample(4, 0), sample(5, 1)];
+  const previous = [sample(3, 0.3333), sample(5, 0.5, 1), sample(2, 0), sample(1, 0), sample(4, null), sample(6, 1)];
+  const changes = (desc, min) => rankProviders(current, desc, min, previous).map((r) => [r.asn, r.prior?.rate, r.change]);
+  assert.deepEqual(changes(false, 1), [[1, 0, 0], [4, undefined, null], [2, 0, 12.3], [3, 33.3, -3.3], [5, 50, 50]]);
+  assert.deepEqual(changes(true, 2)[0], [5, undefined, null]);
+});
+
+test("the previous period keeps the chart source and recomputes shared dates before weighting", () => {
+  const dates = ["2026-12-24", "2026-12-25", "2026-12-26"];
+  const before = previousPeriod(dates);
+  const series = [12389, 8359].map((asn, i) => ({
+    asn, days: before.map((day) => ({ day, probes: 50, blocked: 1 })),
+    ooni: [
+      { day: before[0], measurements: 90, anomaly: 1, confirmed: 1 },
+      { day: before[1], measurements: 10, anomaly: 8, confirmed: 0 },
+      ...(!i ? [{ day: before[2], measurements: 100, anomaly: 100, confirmed: 0 }] : []),
+      { day: dates[2], measurements: 10, anomaly: 0, confirmed: i },
+    ],
+  }));
+  const chart = compareHistory(series, dates, "auto", true);
+  const previous = periodStats(series, chart.source, before, true);
+  assert.equal(chart.source, "ooni");
+  assert.equal(previous.common, 2);
+  const rows = rankProviders(chart.lines, false, 1, previous.lines);
+  assert.deepEqual(rows.map((r) => [r.days, r.prior.days, r.prior.total, r.change]), [[1, 2, 100, -10], [1, 2, 100, 0]]);
+  const noData = periodStats(series, chart.source, [before[2]], true);
+  assert.ok(rankProviders(chart.lines, false, 1, noData.lines).every((r) => r.change === null));
 });
 
 test("rank published Detour aggregates without treating missing or malformed data as zero", () => {
@@ -329,10 +378,31 @@ test("older rankings reuse daily rows, preserve scope and never rank an incomple
     ] });
   });
   assert.deepEqual(rankProviders(await read()).map((r) => r.rate), [10, 20, 30, 40, 50, 60]);
-  assert.ok(request.mock.calls.every(({ arguments: [url] }) => url.includes("region=MOW&net=mobile&asn=") && url.endsWith("days=90")));
+  assert.equal(request.mock.calls[0].arguments[0], "/v1/isps?target=youtube&region=MOW&net=mobile&days=2&to=2025-11-03");
+  assert.ok(request.mock.calls.slice(1).every(({ arguments: [url] }) => url.includes("region=MOW&net=mobile&asn=") && url.endsWith("days=90")));
   await read();
-  assert.equal(request.mock.callCount(), 6);
+  assert.equal(request.mock.callCount(), 7);
   scope.histories.delete(1);
   request.mock.mockImplementation(async () => Response.json({ target: "youtube", region: "SPE", asn: 1, days: [] }));
   assert.equal(await read(), null);
+});
+
+test("an older 90-day comparison accepts only exact Detour dates, source scope and ASNs", async (t) => {
+  const dates = previousPeriod(historyWindow({ period: "90" }).dates);
+  const filter = { target: "youtube", region: "TA", net: "mobile", asns: [12389, 8359] };
+  const range = { target: filter.target, region: filter.region, from: dates[0], to: dates.at(-1) };
+  const request = t.mock.method(globalThis, "fetch", async (url) => {
+    const asn = Number(new URL(url, "https://example.com").searchParams.get("asn"));
+    return Response.json(asn ? { ...range, asn, days: [{ day: range.to, probes: 50, blocked: 0.5 }] }
+      : { ...range, isps: [{ asn: 12389, sample_days: 1, probes: 50, blocked: 0.5 }] });
+  });
+  const read = () => detourRanking("", filter, dates, () => true);
+  assert.deepEqual(await read(), [{ asn: 12389, days: 1, total: 50, share: 0.5 }]);
+  const selected = await detourPeriod("", filter, dates);
+  assert.deepEqual(selected.map((s) => s.asn), filter.asns);
+  assert.ok(request.mock.calls.every(({ arguments: [url] }) =>
+    url.includes("target=youtube&region=TA&net=mobile") && url.endsWith(`days=90&to=${range.to}`)));
+  range.from = dates[1];
+  assert.equal(await read(), null);
+  assert.equal(await detourPeriod("", filter, dates), null);
 });

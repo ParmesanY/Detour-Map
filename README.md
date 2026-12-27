@@ -73,6 +73,11 @@ Choose «Рейтинг» in the provider panel to rank networks for the service
 Lower shares come first. Click «Доля» to reverse the order. For shares equal to the nearest 0.1 percentage point,
 the larger sample comes first. Networks without measurements for the period do not receive a rank.
 
+«Изм., п. п.» compares each network with the immediately preceding period of equal length. A rise from 12% to 15%
+shows as +3 percentage points with the previous share underneath. A dash means there is too little data to compare.
+Both periods use the same source, region and connection type. Shared days are calculated separately for each period.
+With «Замеры каждый день» enabled, a change requires measurements on every day of both periods.
+
 Choose Detour or OONI for the overall ranking. Check «Замеры каждый день» to require data on every day of the period.
 Search by name or ASN without changing the ranks. Click a network to add it to the chart.
 The [ranking of selected networks](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&asn=31213&period=90&rank=selected&common=1)
@@ -169,7 +174,7 @@ would, so reports made with one are refused.
 |---|---|
 | Code | [MIT](LICENSE) |
 | The map's aggregated data (`/v1/*`) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| [OONI](https://ooni.org/) Web Connectivity, summary for 7 full days and 90-day history | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
+| [OONI](https://ooni.org/) Web Connectivity, 7 full days for the summary, 90 days for the chart and 90 more for comparison | [CC BY-NC-SA 4.0](https://github.com/ooni/license), shown separately and attributed |
 | Network names | [RIPE NCC](https://ftp.ripe.net/ripe/asnames/) |
 | Connectivity outages by region ([IODA](https://ioda.inetintel.cc.gatech.edu/), Georgia Tech), the map's fallback layer | attributed; IODA publishes no data license, we show derived hours and link back |
 | RKN register status ([antifilter.download](https://antifilter.download/) export) | facts from a public register |
@@ -191,6 +196,9 @@ Everything is open and CORS-enabled.
 | `GET /v1/history?target=youtube&days=90&asn=12389&region=MOW&net=home` | One target over 1–90 days with optional ISP, region and connection filters |
 | `GET /v1/strategies?engine=winws\|byedpi[&asn=N][&target=ID]` | Strategies that work for an ISP (the asking connection's ISP by default) |
 | `POST /v1/report`, `POST /v1/strategies` | Reports from the probe and from tune |
+
+For `/v1/isps` and `/v1/history`, `to=YYYY-MM-DD` sets the inclusive UTC end date, defaulting to today.
+Each request covers 1–90 days within the last 180 days.
 
 ## Repository
 
@@ -226,7 +234,7 @@ To refresh external data, run `node site/tools/fetch-external.mjs` at the reposi
 Publish `data/external.json` with the matching files under `data/history/`.
 For interface-only pushes, Pages can reuse a complete snapshot from the same UTC day.
 Daily runs fetch the last seven complete days and today from OONI, keeping older days from a verified snapshot for the same domain.
-Manual runs and runs without a matching snapshot fetch the full 90 days.
+Manual runs and runs without a matching snapshot fetch the full 180 days.
 If OONI queries fail or history files are missing, the previous site stays live.
 
 Deploying your own instance: `npx wrangler login --device`, `npx wrangler d1 create detour-map` (put the id into

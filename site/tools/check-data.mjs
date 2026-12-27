@@ -14,7 +14,7 @@ for (const [field, value] of Object.entries(ooniDates(new Date(ooni.until)))) {
   assert.equal(ooni[field], value, `Invalid OONI ${field}`);
 }
 
-let series = 0;
+let series = 0, earlier = 0;
 for (const { id, kind, host } of targets) {
   if (!host || kind === "control") continue;
   const summary = ooni?.targets?.[id];
@@ -24,14 +24,17 @@ for (const { id, kind, host } of targets) {
     day >= ooni.history_since && day < ooni.history_until), `Invalid history dates for ${id}`);
   const week = summary.days.filter(({ day }) => day >= ooni.since && day < ooni.until);
   assert.equal(week.reduce((n, d) => n + d.measurements, 0), summary.measurements, `Invalid week for ${id}`);
-  if (!summary.history_asns.length) continue;
   const networks = read(join(dir, "history", `${id}.json`));
-  assert.deepEqual(Object.keys(networks).map(Number), summary.history_asns, `Mismatched networks for ${id}`);
-  for (const days of Object.values(networks)) {
-    assert.ok(Array.isArray(days) && days.length && days.every((d) => dates.has(d.day) && d.measurements >= 5), `Invalid series for ${id}`);
+  const recent = [];
+  for (const [asn, days] of Object.entries(networks)) {
+    assert.ok(Array.isArray(days) && days.length && days.every((d) => d.measurements >= 5 &&
+      (dates.has(d.day) || (d.day >= ooni.previous_since && d.day < ooni.history_since))), `Invalid series for ${id}`);
     assert.equal(new Set(days.map((d) => d.day)).size, days.length, `Duplicate date for ${id}`);
-    series++;
+    if (days.some((d) => dates.has(d.day))) recent.push(Number(asn));
+    if (days.some((d) => d.day < ooni.history_since)) earlier++;
   }
+  assert.deepEqual(recent, summary.history_asns, `Mismatched networks for ${id}`);
+  series += recent.length;
 }
-assert.ok(series, "No provider history available");
-console.log(`${series} provider series from ${generated}, ${ooni.history_since} through ${ooni.until}`);
+assert.ok(series && earlier, "Missing current or previous provider history");
+console.log(`${series} current and ${earlier} previous provider series from ${generated}, ${ooni.previous_since} through ${ooni.until}`);

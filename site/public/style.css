@@ -295,7 +295,9 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 #rank-toggle { padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-head); }
 #rank-toggle:hover { text-decoration: none; background: var(--accent-soft); }
 #open-ranking { display: none; }
-#rank-period { margin-bottom: 8px; min-height: 24px; }
+#ranking { container-type: inline-size; }
+#rank-period { min-height: 24px; }
+#rank-previous { margin: 0 0 10px; }
 .rank-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .rank-stats { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 8px; }
 .rank-filters :is(input, select) {
@@ -315,9 +317,21 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 #rank-scroll :is(td, th) { padding: 6px 4px; }
 #rank-scroll .num { white-space: nowrap; }
 #rank-rows td:first-child { color: var(--muted); }
-#rank-rows td:last-child { font-weight: 600; }
+#rank-rows td:nth-child(5), #rank-rows td:last-child { font-weight: 600; }
+#rank-rows .increase { color: var(--series-pink); }
+#rank-rows .decrease { color: var(--series-teal); }
+#rank-rows small { display: block; color: var(--muted); font: 11px var(--mono); }
+#rank-scroll .rank-count { display: none; }
 #rank-rows .meter { display: block; margin-top: 4px; height: 4px; }
 #rank-sort { white-space: nowrap; padding: 6px 0; }
+@container (max-width: 395px) {
+  #rank-scroll :is(td, th):nth-child(4) { display: none; }
+  #rank-scroll .rank-count { display: block; font-size: 10px; }
+  #rank-scroll :is(td, th) { padding-inline: 2px; }
+  #rank-scroll th { letter-spacing: 0; }
+  #rank-scroll th:last-child span { display: block; }
+  #rank-scroll td.num { font-size: 12px; }
+}
 
 /* History */
 #provider-history { scroll-margin-top: 12px; }

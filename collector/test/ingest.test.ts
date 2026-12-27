@@ -163,8 +163,8 @@ describe("aggregation and the read API", () => {
     expect((await api("/v1/history?target=x&asn=8359")).days).toEqual([expect.objectContaining({ blocked: 0, probes: 3 })]);
   });
 
-  it("serves 90 days of provider aggregates without extending raw report retention", async () => {
-    for (const offset of [90, 89, 60]) {
+  it("serves two successive 90-day provider windows without extending raw report retention", async () => {
+    for (const offset of [179, 90, 89, 60]) {
       const date = new Date(NOW.getTime() - offset * 86400000);
       for (let i = 1; i <= (offset === 60 ? 2 : 3); i++) {
         await ingest(env, makeReport({ x: SNI_BLOCK }), origin(i), date);
@@ -179,6 +179,17 @@ describe("aggregation and the read API", () => {
     ]);
     expect((await api(path + "&days=30")).days).toEqual([]);
     expect((await api("/v1/isps?target=x&days=90")).isps).toEqual([expect.objectContaining({ asn: 12389, probes: 3 })]);
+    const previous = "&days=90&to=2026-08-18";
+    const range = { from: "2026-05-21", to: "2026-08-18" };
+    expect(await api(path + previous)).toMatchObject({
+      ...range, days: [{ day: range.from, probes: 3 }, { day: range.to, probes: 3 }],
+    });
+    expect(await api("/v1/isps?target=x&region=MOW&net=home" + previous)).toMatchObject({
+      ...range, isps: [{ asn: 12389, probes: 6, sample_days: 2 }],
+    });
+    for (const to of ["2026-08-17", "2026-11-17", "2026-09-31", "2026-13-01", "yesterday"]) {
+      await expect(api(path + "&days=90&to=" + to)).rejects.toThrow("bad to");
+    }
     await expect(api(path + "&days=91")).rejects.toThrow("days must be 1..90");
   });
 

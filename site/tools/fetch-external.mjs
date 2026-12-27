@@ -1,5 +1,5 @@
 // Builds site/public/data/external.json: what other open sources say about each target.
-//   - OONI: Web Connectivity by ISP (ASN), 7-day summary and 90-day history under data/history/.
+//   - OONI: Web Connectivity by ISP (ASN), 7-day summary and two 90-day windows under data/history/.
 //     OONI data is CC BY-NC-SA 4.0 (https://github.com/ooni/license), shown as a separate, attributed layer.
 //   - The RKN register as exported by antifilter.download (domains.lst), and antifilter's community list of
 //     domains that need a bypass without being in the register (or are geo-blocked by the service itself).
@@ -42,15 +42,13 @@ async function get(url, timeoutMs = 60_000) {
 
 // ---- OONI ----
 
-// A single request supplies both the rolling week and the daily series for every provider.
-async function ooniFor(domain, saved) {
-  const previous = saved?.domain === domain ? saved : null;
+async function ooniRows(domain, since, until) {
   const q = new URLSearchParams({
     probe_cc: "RU",
     test_name: "web_connectivity",
     domain,
-    since: previous ? dates.since : dates.history_since,
-    until: dates.history_until,
+    since,
+    until,
     axis_x: "measurement_start_day",
     axis_y: "probe_asn",
     time_grain: "day",
@@ -60,13 +58,25 @@ async function ooniFor(domain, saved) {
     try {
       const body = await (await get(`https://api.ooni.io/api/v1/aggregation?${q}`, 90_000)).json();
       if (!Array.isArray(body.result)) throw new Error("Missing OONI results");
-      return { domain, ...groupHistory(body.result, dates, previous) };
+      return body.result;
     } catch (e) {
-      // The aggregation API sometimes returns 400 for a query that succeeds on retry.
+      // OONI also returns 400 when large historical queries time out. Split on a UTC boundary.
+      const span = (Date.parse(until) - Date.parse(since)) / 86400_000;
+      if (e.status === 400 && span > 21) {
+        const mid = day(new Date(Date.parse(since) + Math.floor(span / 2) * 86400_000));
+        return (await ooniRows(domain, since, mid)).concat(await ooniRows(domain, mid, until));
+      }
       if (attempt || (e.status && e.status !== 400 && e.status < 500)) throw e;
       console.warn("Retrying OONI", domain, e.message);
     }
   }
+}
+
+async function ooniFor(domain, saved) {
+  const previous = saved?.domain === domain ? saved : null;
+  const recent = await ooniRows(domain, previous ? dates.since : dates.history_since, dates.history_until);
+  const older = previous ? [] : await ooniRows(domain, dates.previous_since, dates.history_since);
+  return { domain, ...groupHistory(older.concat(recent), dates, previous) };
 }
 
 async function asnNames(asns) {
@@ -84,11 +94,13 @@ async function ooni() {
   const result = { source: "OONI Explorer / API", url: "https://explorer.ooni.org/", license: "CC BY-NC-SA 4.0", ...dates, targets: {} };
   const snapshot = process.env.OONI_SNAPSHOT;
   const saved = snapshot && JSON.parse(await readFile(join(snapshot, "external.json"), "utf8")).ooni;
-  const reusable = saved?.history_since <= dates.history_since && saved.until > dates.since && saved.until <= dates.until;
+  const reusable = saved?.previous_since <= dates.previous_since && saved.until > dates.since && saved.until <= dates.until;
+  const dir = join(dirname(out), "history");
+  await mkdir(dir, { recursive: true });
   for (const t of withHost) {
     try {
       const previous = reusable ? saved.targets[t.id] : null;
-      if (previous?.history_asns?.length) {
+      if (previous) {
         previous.providers = JSON.parse(await readFile(join(snapshot, "history", `${t.id}.json`), "utf8"));
       }
       // OONI's test lists mostly use the bare domain; try what we probe first, then the other form.
@@ -99,13 +111,9 @@ async function ooni() {
         if (other.measurements || other.days.length > r.days.length) r = other;
       }
       const { providers, ...summary } = r;
-      const history_asns = Object.keys(providers).map(Number);
-      if (history_asns.length) {
-        // Keep the map light. The browser only requests this file after a provider is selected.
-        const dir = join(dirname(out), "history");
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, `${t.id}.json`), JSON.stringify(providers));
-      }
+      // Keep dormant networks in the rolling archive, out of the 90-day picker.
+      const history_asns = Object.keys(providers).filter((asn) => providers[asn].some((d) => d.day >= dates.history_since)).map(Number);
+      await writeFile(join(dir, `${t.id}.json`), JSON.stringify(providers));
       result.targets[t.id] = { ...summary, history_asns };
     } catch (e) {
       console.warn("OONI unavailable", t.id, e.message);

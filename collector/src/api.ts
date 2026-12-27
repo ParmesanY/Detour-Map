@@ -86,7 +86,14 @@ function filter(url: URL, now: Date, defaultDays: number): Filter {
   if (days < 1 || days > 90) {
     throw new QueryError("days must be 1..90");
   }
-  const to = utcDay(now);
+  const today = utcDay(now);
+  const end = url.pathname === "/v1/isps" || url.pathname === "/v1/history"
+    ? param(url, "to", /^\d{4}-\d{2}-\d{2}$/) : null;
+  // Two consecutive 90-day windows, still using the same public daily cells.
+  if (end && (!Number.isFinite(Date.parse(end)) || addDays(end, 0) !== end || end > today || end < addDays(today, days - 180))) {
+    throw new QueryError("bad to");
+  }
+  const to = end ?? today;
   return {
     from: addDays(to, -(days - 1)),
     to,
@@ -177,7 +184,10 @@ export async function handleApi(url: URL, env: Env, now = new Date()): Promise<u
         )
         .bind(...base(f), t, region, asnText === null ? null : Number(asnText), min)
         .all<Sums & { day: string }>();
-      return { target: t, region, asn: asnText === null ? null : Number(asnText), days: results.map(({ day, ...s }) => ({ day, ...summarize(s) })) };
+      return {
+        target: t, region, asn: asnText === null ? null : Number(asnText), from: f.from, to: f.to,
+        days: results.map(({ day, ...s }) => ({ day, ...summarize(s) })),
+      };
     }
 
     case "/v1/strategies":
