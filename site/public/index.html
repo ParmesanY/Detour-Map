@@ -9,8 +9,8 @@
   <title>Detour Map — карта блокировок</title>
   <meta name="description" content="Что блокируют в России, у какого провайдера, в каком регионе и каким способом. Замеры присылают сами пользователи.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=8">
-  <script type="module" src="app.js?v=8"></script>
+  <link rel="stylesheet" href="style.css?v=9">
+  <script type="module" src="app.js?v=9"></script>
 </head>
 <body>
   <header class="top">
@@ -122,16 +122,26 @@
             <p class="history-note" id="rank-metric"></p>
             <p class="map-note" id="rank-error" role="alert" hidden>Не удалось загрузить весь рейтинг. <button class="link" id="rank-retry">Повторить</button></p>
             <div class="rank-stats">
-              <label class="common-filter" id="rank-full-filter"><input type="checkbox" id="rank-full" aria-controls="rank-rows">Замеры каждый день</label>
+              <span id="rank-days"></span>
               <p class="history-note" id="rank-status" role="status"></p>
+            </div>
+            <div class="seg" data-name="coverage" id="rank-coverage" role="radiogroup" aria-label="Минимум дней с замерами для рейтинга" aria-describedby="rank-days" aria-controls="rank-rows" hidden>
+              <button type="button" role="radio" data-value="0">Любые</button>
+              <button type="button" role="radio" data-value="50">≥ 50%</button>
+              <button type="button" role="radio" data-value="70">≥ 70%</button>
+              <button type="button" role="radio" data-value="100">Все дни</button>
             </div>
             <div id="rank-scroll">
               <table class="data" aria-label="Рейтинг провайдеров" aria-describedby="rank-metric rank-previous">
                 <thead><tr>
-                  <th scope="col" class="num" title="При равной доле выше сеть с большим числом замеров">№</th><th scope="col">Провайдер</th>
+                  <th scope="col" class="num" title="При равных значениях выше сеть с большим числом замеров">№</th><th scope="col">Провайдер</th>
                   <th scope="col" class="num">Дни<small class="rank-count">Замеры</small></th><th scope="col" class="num">Замеры</th>
-                  <th scope="col" class="num" id="rank-share" aria-sort="ascending"><button type="button" class="link" id="rank-sort">Доля ↑</button></th>
-                  <th scope="col" class="num" title="Изменение в процентных пунктах к прошлому периоду" aria-label="Изменение в процентных пунктах">Изм., <span>п. п.</span></th>
+                  <th scope="col" class="num" id="rank-share" aria-sort="ascending">
+                    <button type="button" class="link" id="rank-sort" data-sort="rate" aria-label="Сортировать по доле"><span>Доля</span></button>
+                  </th>
+                  <th scope="col" class="num" id="rank-change">
+                    <button type="button" class="link" data-sort="change" aria-label="Сортировать по изменению доли в процентных пунктах">Изм., <span>п. п.</span></button>
+                  </th>
                 </tr></thead>
                 <tbody id="rank-rows"></tbody>
               </table>

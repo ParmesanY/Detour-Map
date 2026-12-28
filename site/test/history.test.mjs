@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, detourPeriod, detourRanking, fetchJson } from "../data.js";
-import { compareHistory, historyWindow, periodStats, previousPeriod, rankProviders, selection, sourceLines, toggleProvider } from "../comparison.js";
+import {
+  compareHistory, historyWindow, minimumSampleDays, periodStats, previousPeriod, rankProviders, selection, sourceLines, toggleProvider,
+} from "../comparison.js";
 import { groupHistory, ooniDates, providerNames } from "../tools/ooni-history.mjs";
 import { historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "../public/history.js";
 
@@ -318,6 +320,32 @@ test("changes follow the ASN through sorting, use percentage points and keep unm
   const changes = (desc, min) => rankProviders(current, desc, min, previous).map((r) => [r.asn, r.prior?.rate, r.change]);
   assert.deepEqual(changes(false, 1), [[1, 0, 0], [4, undefined, null], [2, 0, 12.3], [3, 33.3, -3.3], [5, 50, 50]]);
   assert.deepEqual(changes(true, 2)[0], [5, undefined, null]);
+});
+
+test("day thresholds round up over the entire period, including short custom ranges", () => {
+  const thresholds = (days) => ["0", "50", "70", "100"].map((p) => minimumSampleDays(days, p));
+  assert.deepEqual(thresholds(1), [1, 1, 1, 1]);
+  assert.deepEqual(thresholds(7), [1, 4, 5, 7]);
+  assert.deepEqual(thresholds(14), [1, 7, 10, 14]);
+  assert.deepEqual(thresholds(19), [1, 10, 14, 19]);
+  assert.deepEqual(thresholds(30), [1, 15, 21, 30]);
+  assert.deepEqual(thresholds(90), [1, 45, 63, 90]);
+});
+
+test("sort signed changes in both directions, separating insufficient coverage from a measured zero", () => {
+  const sample = (asn, share, days = 5, total = 100) => ({ asn, share, days, total });
+  const current = [sample(1, 0.7), sample(2, 0.2), sample(3, 0), sample(4, 1, 4),
+    sample(5, 0.55), sample(6, 0.55, 5, 120), sample(7, 0.55), sample(8, 0.1)];
+  const previous = [sample(2, 0.1), sample(1, 0.9), sample(3, 0), sample(4, 0),
+    sample(5, 0.45), sample(6, 0.45), sample(7, 0.45), sample(8, 0.9, 4)];
+  const rank = (desc) => rankProviders(current, desc, minimumSampleDays(7, 70), previous, "change");
+  assert.deepEqual(rank(false).map((r) => [r.asn, r.change, r.place]), [
+    [1, -20, 1], [3, 0, 2], [6, 10, 3], [2, 10, 4], [5, 10, 5], [7, 10, 6], [8, null, null],
+  ]);
+  assert.deepEqual(rank(true).map((r) => r.asn), [6, 2, 5, 7, 3, 1, 8]);
+  assert.equal(rankProviders(current, true, 4, previous, "change")[0].asn, 4);
+  assert.ok(rankProviders(current, true, 1, [], "change").every((r) => r.place === null));
+  assert.equal(rankProviders(current, false, 5, previous).find((r) => r.asn === 8).place, 2);
 });
 
 test("the previous period keeps the chart source and recomputes shared dates before weighting", () => {

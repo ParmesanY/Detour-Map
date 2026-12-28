@@ -68,17 +68,21 @@ Detour's blocked share follows the region and connection type. OONI appears only
 and all connection types selected. Its line includes anomalies and confirmed blocks for the chosen network
 on days with at least five measurements. An anomaly alone cannot establish blocking.
 
-**[ISP ranking over 90 days](https://parmesany.github.io/Detour-Map/?t=youtube&period=90&rank=ooni&full=1).**
+**[ISP ranking over 90 days](https://parmesany.github.io/Detour-Map/?t=youtube&period=90&rank=ooni&coverage=100).**
 Choose «Рейтинг» in the provider panel to rank networks for the service and dates shown on the chart.
-Lower shares come first. Click «Доля» to reverse the order. For shares equal to the nearest 0.1 percentage point,
-the larger sample comes first. Networks without measurements for the period do not receive a rank.
+Lower shares come first. Click «Доля» to reverse the order. Click «Изм., п. п.» to [sort by change](https://parmesany.github.io/Detour-Map/?t=youtube&rank=ooni&sort=change&coverage=50),
+starting with the largest decrease. Click again to see the largest increase first.
+For ties to the nearest 0.1 percentage point, the larger sample in the selected period comes first.
 
 «Изм., п. п.» compares each network with the immediately preceding period of equal length. A rise from 12% to 15%
 shows as +3 percentage points with the previous share underneath. A dash means there is too little data to compare.
 Both periods use the same source, region and connection type. Shared days are calculated separately for each period.
-With «Замеры каждый день» enabled, a change requires measurements on every day of both periods.
 
-Choose Detour or OONI for the overall ranking. Check «Замеры каждый день» to require data on every day of the period.
+«Дни с замерами» requires measurements on at least one day, 50%, 70% or all days of the period.
+The minimum rounds up, so 70% of a week requires 5 days. To show a change, the previous period must also meet the threshold.
+When sorted by change, networks without a comparison appear last without a rank.
+
+Choose Detour or OONI for the overall ranking.
 Search by name or ASN without changing the ranks. Click a network to add it to the chart.
 The [ranking of selected networks](https://parmesany.github.io/Detour-Map/?t=youtube&asn=12389&asn=8359&asn=31213&period=90&rank=selected&common=1)
 uses the chart's source and shared-day setting. Links preserve the ranking view, coverage filter and sort order.

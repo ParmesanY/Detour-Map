@@ -4,7 +4,8 @@ import geo from "./public/regions.json";
 import { API_BASE, ON_PAGES } from "./public/api.js";
 import { api, detourPeriod, detourRanking, fetchJson } from "./data.js";
 import {
-  MAX_PROVIDERS, compareHistory, historyWindow, periodStats, previousPeriod, rankProviders, selection, sourceLines, toggleProvider,
+  MAX_PROVIDERS, compareHistory, historyWindow, minimumSampleDays, periodStats, previousPeriod, rankProviders,
+  selection, sourceLines, toggleProvider,
 } from "./comparison.js";
 import { HISTORY_DAYS, historyParams, matchesHistory, ooniSeries, parseAsn, providerList, searchProviders } from "./public/history.js";
 
@@ -44,7 +45,7 @@ const SOURCE_NAMES = { bgp: "BGP", "ping-slash24": "активный пинг", 
 const state = {
   target: "youtube", days: "1", net: "", region: null, layer: "auto", asns: [], source: "auto",
   period: "30", from: null, to: null, commonOnly: false,
-  rank: "", descending: false, fullCoverage: false,
+  rank: "", rankSort: "rate", descending: false, coverage: "0",
 };
 const narrow = matchMedia("(max-width: 820px)");
 /** What the map shows right now: the chosen layer, or outages when ours has nothing for this target. */
@@ -67,8 +68,10 @@ function readUrl() {
   state.source = state.asns.length > 1 && ["detour", "ooni"].includes(p.get("source")) ? p.get("source") : "auto";
   state.commonOnly = state.asns.length > 1 && p.get("common") === "1";
   state.rank = ["all", "selected", "detour", "ooni"].includes(p.get("rank")) ? p.get("rank") : "";
+  state.rankSort = state.rank && p.get("sort") === "change" ? "change" : "rate";
   state.descending = Boolean(state.rank) && p.get("order") === "desc";
-  state.fullCoverage = Boolean(state.rank) && p.get("full") === "1";
+  const coverage = p.get("coverage") ?? (p.get("full") === "1" ? "100" : "0");
+  state.coverage = state.rank && ["50", "70", "100"].includes(coverage) ? coverage : "0";
   state.layer = ["blocks", "outages"].includes(p.get("layer")) ? p.get("layer") : "auto";
 }
 
@@ -85,9 +88,12 @@ function writeUrl() {
   } else if (state.period !== "30") p.set("period", state.period);
   if (state.source !== "auto") p.set("source", state.source);
   if (state.commonOnly) p.set("common", "1");
-  if (state.rank) p.set("rank", state.rank);
-  if (state.rank && state.descending) p.set("order", "desc");
-  if (state.rank && state.rank !== "selected" && state.fullCoverage) p.set("full", "1");
+  if (state.rank) {
+    p.set("rank", state.rank);
+    if (state.rankSort === "change") p.set("sort", "change");
+    if (state.descending) p.set("order", "desc");
+    if (state.coverage !== "0") p.set("coverage", state.coverage);
+  }
   if (state.layer !== "auto") p.set("layer", state.layer);
   history.replaceState(null, "", `?${p}`);
 }
@@ -145,6 +151,7 @@ function initControls() {
     for (const b of seg.querySelectorAll("button")) {
       b.addEventListener("click", () => {
         state[name] = b.dataset.value;
+        if (name === "coverage") return reorderRanking();
         refresh();
       });
     }
@@ -468,6 +475,8 @@ function renderIsps(data) {
 
 // ---- Provider ranking -----------------------------------------------------------------------------
 
+const rankSortButtons = $("rank-scroll").querySelectorAll("button[data-sort]");
+
 function initRanking() {
   function open() {
     state.rank = state.asns.length > 1 ? "selected" : "all";
@@ -492,19 +501,19 @@ function initRanking() {
     refresh();
   });
   $("rank-search").addEventListener("input", renderRankRows);
-  function reorder() {
-    renderRankRows();
-    writeUrl();
-    syncControls();
+  for (const button of rankSortButtons) {
+    button.addEventListener("click", () => {
+      state.descending = state.rankSort === button.dataset.sort && !state.descending;
+      state.rankSort = button.dataset.sort;
+      reorderRanking();
+    });
   }
-  $("rank-sort").addEventListener("click", () => {
-    state.descending = !state.descending;
-    reorder();
-  });
-  $("rank-full").addEventListener("change", (e) => {
-    state.fullCoverage = e.target.checked;
-    reorder();
-  });
+}
+
+function reorderRanking() {
+  renderRankRows();
+  writeUrl();
+  syncControls();
 }
 
 function syncRanking() {
@@ -521,7 +530,6 @@ function syncRanking() {
   $("rank-selected").textContent = `На графике · ${state.asns.length}`;
   $("rank-ooni").disabled = Boolean(state.region || state.net);
   $("rank-period").textContent = `Период · ${$("history-range").textContent}`;
-  $("rank-full").checked = state.fullCoverage;
 }
 
 function changeCell({ prior, change }, days) {
@@ -534,35 +542,49 @@ function changeCell({ prior, change }, days) {
 
 function renderRankRows() {
   const { lines, previous, range, source, days, selected } = shown.ranking;
-  const full = !selected && state.fullCoverage;
-  const rows = rankProviders(lines, state.descending, full ? days : 1, previous ?? []);
+  const minDays = minimumSampleDays(days, state.coverage);
+  const rows = rankProviders(lines, state.descending, minDays, previous ?? [], state.rankSort);
   const query = selected ? "" : $("rank-search").value.trim();
   const matches = query ? new Set(searchProviders(providers, query).map(([asn]) => asn)) : null;
   const visible = matches ? rows.filter((row) => matches.has(row.asn)) : rows;
   const names = new Map(shown.historyIsps?.isps.map((i) => [i.asn, i.as_org]));
-  $("rank-share").setAttribute("aria-sort", state.descending ? "descending" : "ascending");
-  $("rank-sort").textContent = state.descending ? "Доля ↓" : "Доля ↑";
-  $("rank-sort").title = state.descending ? "Сначала меньшая доля" : "Сначала большая доля";
+  for (const button of rankSortButtons) {
+    const active = state.rankSort === button.dataset.sort;
+    const header = button.closest("th");
+    if (active) header.setAttribute("aria-sort", state.descending ? "descending" : "ascending");
+    else header.removeAttribute("aria-sort");
+    const nextDescending = active && !state.descending;
+    if (button.dataset.sort === "change") {
+      button.title = nextDescending ? "Сначала наибольший рост" : "Сначала наибольшее снижение";
+    } else {
+      button.title = nextDescending ? "Сначала большая доля" : "Сначала меньшая доля";
+    }
+  }
+  $("rank-days").textContent = `Дни с замерами · ${minDays < days ? "от " : ""}${minDays} из ${days}`;
   $("rank-scroll").hidden = !visible.length;
   $("rank-scroll").scrollTop = 0;
-  let note = "";
-  if (!previous) note = "Данные за прошлый период недоступны.";
-  else if (state.commonOnly) note = `Общих дней · ${previous[0]?.points.size ?? 0} из ${days}.`;
-  else if (visible.some((r) => !r.prior)) note = full ? "Прочерк означает, что замеры были не каждый день." : "Прочерк означает отсутствие замеров.";
-  $("rank-previous").textContent = visible.length ? `Прошлый период · ${range}. ${note}`.trim() : "";
   const measured = lines.filter((line) => line.total > 0).length;
+  const comparable = rows.filter((row) => row.prior).length;
+  const notes = [`Прошлый период · ${range}.`];
+  if (!previous) notes.push("Данные за прошлый период недоступны.");
+  else if (state.commonOnly) notes.push(`Общих дней · ${previous[0]?.points.size ?? 0} из ${days}.`);
+  if (previous && comparable < rows.length) {
+    notes.push(minDays > 1 ? `Для сравнения нужно минимум ${minDays} из ${days} дней в каждом периоде.` : "Прочерк означает отсутствие замеров.");
+  }
+  $("rank-previous").textContent = measured ? notes.join(" ") : "";
   let status = `Сетей · ${rows.length}`;
-  if (selected) status = `С данными · ${rows.length} из ${lines.length}`;
-  if (full) status += ` из ${measured}`;
+  if (state.rankSort === "change") status = `Сравнимы · ${comparable} из ${rows.length}`;
+  else if (selected) status = `С данными · ${rows.length} из ${lines.length}`;
+  else if (minDays > 1) status += ` из ${measured}`;
   if (matches) status = `Найдено · ${visible.length} из ${rows.length}`;
   if (!rows.length) {
-    if (full && measured) status = "Нет сетей с замерами за каждый день. Снимите флажок или сократите период.";
+    if (minDays > 1 && measured) status = "Нет сетей с таким числом дней. Снизьте порог или измените период.";
     else if (state.commonOnly) status = "У выбранных сетей нет общих дней с замерами.";
     else status = "За этот период нет замеров для рейтинга.";
   } else if (!visible.length) status = "Нет совпадений. Введите название или номер сети.";
   $("rank-status").textContent = status;
   $("rank-rows").innerHTML = visible.map((row) => `<tr>
-    <td class="num">${row.place}</td>
+    <td class="num">${row.place ?? "—"}</td>
     <td>${ispButton(row.asn, names.get(row.asn) || asnName(row.asn))}</td>
     <td class="num">${row.days}/${days}<small class="rank-count">${num(row.total)}</small></td>
     <td class="num">${num(row.total)}</td>
@@ -611,7 +633,6 @@ async function loadRanking(dates, id, ooni) {
   $("rank-scope").value = selected ? "selected" : source;
   $("rank-scope").hidden = state.commonOnly;
   $("rank-search").hidden = selected;
-  $("rank-full-filter").hidden = selected;
   const metric = source === "ooni"
     ? "OONI · аномалии и подтверждённые блокировки. От 5 замеров в день на сеть. Аномалия сама по себе не доказывает блокировку."
     : state.target === WHITELIST ? "Detour · доля отчётов с белыми списками." : "Detour · доля замеров с блокировкой.";
@@ -634,7 +655,7 @@ async function loadRanking(dates, id, ooni) {
   $("ranking").setAttribute("aria-busy", "false");
   shown.ranking = { source, lines, previous, range: dateRange(before), days: dates.length, selected };
   $("rank-search").disabled = !lines.length;
-  $("rank-full").disabled = false;
+  $("rank-coverage").hidden = false;
   renderRankRows();
 }
 
@@ -1272,7 +1293,8 @@ async function refresh() {
     $("rank-error").hidden = true;
     $("rank-scroll").hidden = true;
     $("rank-search").disabled = true;
-    $("rank-full").disabled = true;
+    $("rank-coverage").hidden = true;
+    $("rank-days").textContent = "";
     if (!sameScope || state.rank !== shown.rank) $("rank-search").value = "";
     $("rank-metric").textContent = "";
     $("rank-previous").textContent = "";

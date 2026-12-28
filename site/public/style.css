@@ -299,7 +299,7 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 #rank-period { min-height: 24px; }
 #rank-previous { margin: 0 0 10px; }
 .rank-filters { display: flex; flex-wrap: wrap; gap: 8px; }
-.rank-stats { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 8px; }
+.rank-stats { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 8px; font-size: 13px; }
 .rank-filters :is(input, select) {
   min-width: 0;
   flex: 1 1 150px;
@@ -312,6 +312,8 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 }
 #rank-search:focus-visible { outline: 2px solid var(--accent); }
 #rank-status { color: var(--ink-2); }
+#rank-coverage { margin: 0 0 6px; }
+#rank-coverage button { white-space: nowrap; min-height: 32px; }
 #rank-scroll { max-height: 360px; overflow: auto; scroll-padding-top: 40px; }
 #rank-scroll th { position: sticky; top: 0; background: var(--panel); }
 #rank-scroll :is(td, th) { padding: 6px 4px; }
@@ -323,7 +325,9 @@ table.data .empty td { color: var(--muted); text-align: center; padding: 18px 8p
 #rank-rows small { display: block; color: var(--muted); font: 11px var(--mono); }
 #rank-scroll .rank-count { display: none; }
 #rank-rows .meter { display: block; margin-top: 4px; height: 4px; }
-#rank-sort { white-space: nowrap; padding: 6px 0; }
+#rank-scroll [data-sort] { white-space: nowrap; padding: 6px 0; text-align: right; width: 100%; min-width: 6ch; min-height: 34px; }
+#rank-scroll th[aria-sort="ascending"] button span::after { content: " ↑"; }
+#rank-scroll th[aria-sort="descending"] button span::after { content: " ↓"; }
 @container (max-width: 395px) {
   #rank-scroll :is(td, th):nth-child(4) { display: none; }
   #rank-scroll .rank-count { display: block; font-size: 10px; }

@@ -70,16 +70,26 @@ function measuredRows(lines, minDays) {
   return rows;
 }
 
-// Match by ASN at the displayed precision. Only the current sample determines rank.
-export function rankProviders(lines, descending = false, minDays = 1, previous = []) {
+export function minimumSampleDays(days, coverage) {
+  return Math.max(1, Math.ceil(days * coverage / 100));
+}
+
+// Match by ASN at the displayed precision. Missing changes stay below measured ones in either direction.
+export function rankProviders(lines, descending = false, minDays = 1, previous = [], sort = "rate") {
   const before = new Map(measuredRows(previous, minDays).map((row) => [row.asn, row]));
   const rows = measuredRows(lines, minDays);
-  rows.sort((a, b) => (descending ? b.rate - a.rate : a.rate - b.rate) || b.total - a.total || a.asn - b.asn);
-  return rows.map((row, i) => {
-    const prior = before.get(row.asn);
-    const change = prior ? Math.round((row.rate - prior.rate) * 10) / 10 : null;
-    return { ...row, place: i + 1, prior, change };
+  for (const row of rows) {
+    row.prior = before.get(row.asn);
+    row.change = row.prior ? Math.round((row.rate - row.prior.rate) * 10) / 10 : null;
+  }
+  rows.sort((a, b) => {
+    const left = a[sort], right = b[sort];
+    if (left === right) return b.total - a.total || a.asn - b.asn;
+    if (left === null) return 1;
+    if (right === null) return -1;
+    return descending ? right - left : left - right;
   });
+  return rows.map((row, i) => ({ ...row, place: row[sort] === null ? null : i + 1 }));
 }
 
 // Use one method across all networks. Prefer wider coverage, then more days with data.
